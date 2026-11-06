@@ -38,6 +38,19 @@ local function pagination(page, limit)
     return page, limit
 end
 
+local function preview_query(sql)
+    local db, err = mysql.get_connection()
+    if not db then return nil, err end
+    db:set_timeout(5000)
+    local rows, query_err = db:query(sql)
+    if not rows then
+        db:close()
+        return nil, query_err
+    end
+    mysql.close_connection(db)
+    return rows
+end
+
 function _M.list(page, limit, kind)
     page, limit = pagination(page, limit)
     local rows = mysql.query([[SELECT TABLE_NAME, TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH, CREATE_TIME
@@ -67,7 +80,7 @@ function _M.list(page, limit, kind)
 end
 
 function _M.preview(name, page, limit)
-    local item, _, _, _, base = classify(name)
+    local item = classify(name)
     if not item then return nil, "归档表名无效" end
     local found, err = exists(name)
     if not found then return nil, err or "归档表不存在" end
@@ -82,18 +95,16 @@ function _M.preview(name, page, limit)
     for _, field in ipairs(selected) do
         quoted[#quoted+1] = field == "id" and "CAST(`id` AS CHAR) AS `id`" or "`" .. field .. "`"
     end
-    local rows = mysql.query("SELECT " .. table.concat(quoted, ",") .. " FROM `" .. name .. "` ORDER BY id DESC LIMIT " .. ((page-1)*limit) .. "," .. limit)
-    if not rows then return nil, "读取归档内容失败" end
-    local count
-    if base then
-        count = mysql.query("SELECT TABLE_ROWS AS total FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=" .. ngx.quote_sql_str(name))
-    else
-        count = mysql.query("SELECT COUNT(*) AS total FROM `" .. name .. "`")
+    local rows, query_err = preview_query("SELECT " .. table.concat(quoted, ",") .. " FROM `" .. name .. "` ORDER BY id DESC LIMIT " .. ((page-1)*limit) .. "," .. limit)
+    if not rows then
+        ngx.log(ngx.ERR, "archive preview query failed for ", name, ": ", query_err or "unknown")
+        return nil, "读取归档内容失败"
     end
+    local count = mysql.query("SELECT TABLE_ROWS AS total FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=" .. ngx.quote_sql_str(name))
     if not count or not count[1] then return nil, "读取归档记录数失败" end
     local total = tonumber(count[1].total) or 0
-    if base then total = math.max(total, (page - 1) * limit + #rows) end
-    return {columns=selected, items=rows, total=total, estimated=not not base, page=page, limit=limit}
+    total = math.max(total, (page - 1) * limit + #rows)
+    return {columns=selected, items=rows, total=total, estimated=true, page=page, limit=limit}
 end
 
 function _M.delete(name, confirmation, identity)
@@ -105,6 +116,7 @@ function _M.delete(name, confirmation, identity)
     if end_date >= current then return nil, "当前或未来归档周期不能删除" end
     local db, err = mysql.get_connection()
     if not db then return nil, err or "数据库连接失败" end
+    db:set_timeout(30000)
     local locked, lock_err = archive.acquire_lock(db, item.kind)
     if not locked then db:close(); return nil, lock_err end
     local function release()
@@ -113,11 +125,10 @@ function _M.delete(name, confirmation, identity)
     local locked_week = archive.current_week_on_connection(db)
     if not locked_week then release(); return nil, "无法确定当前归档周期" end
     if end_date >= locked_week then release(); return nil, "当前或未来归档周期不能删除" end
-    local rows = db:query("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=" .. ngx.quote_sql_str(name) .. " AND TABLE_TYPE='BASE TABLE'")
+    local rows = db:query("SELECT TABLE_NAME,TABLE_ROWS FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=" .. ngx.quote_sql_str(name) .. " AND TABLE_TYPE='BASE TABLE'")
     if not rows or not rows[1] then release(); return nil, "归档表不存在或查询失败" end
-    local count = db:query("SELECT COUNT(*) AS total FROM `" .. name .. "`")
-    if not count then release(); return nil, "统计归档记录失败" end
-    local detail = "删除前记录数=" .. tostring(count[1].total)
+    local estimated_rows = tonumber(rows[1].TABLE_ROWS) or 0
+    local detail = "删除前预估记录数=" .. tostring(estimated_rows)
     if not auth_store.audit(identity, "archive.delete.request", name, "success", detail, ip_utils.get_client_ip()) then
         release(); return nil, "无法写入审计日志，删除已取消"
     end
@@ -129,7 +140,7 @@ function _M.delete(name, confirmation, identity)
         ngx.log(ngx.ERR, "archive deletion failed for ", name, ": ", drop_err or "unknown")
         return nil, "删除归档表失败，请查看服务日志"
     end
-    return {deleted=name, records=tonumber(count[1].total) or 0, audit_recorded=not not audited}
+    return {deleted=name, records=estimated_rows, estimated=true, audit_recorded=not not audited}
 end
 
 return _M

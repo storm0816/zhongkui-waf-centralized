@@ -44,7 +44,7 @@ layui.use(['jquery','layer','laypage'], function () {
         api('/access/archive/list', {page:current,limit:limit,kind:$('#archive-kind').val()}, function(data) {
             var html=data.items.map(function(r) {
                 var action='<button type="button" class="pear-btn pear-btn-primary pear-btn-xs archive-view" data-name="'+esc(r.name)+'">查看</button>';
-                if (canDelete && !r.protected) action+=' <button type="button" class="pear-btn pear-btn-danger pear-btn-xs archive-delete" data-name="'+esc(r.name)+'">删除</button>';
+                if (canDelete && !r.protected) action+=' <button type="button" class="pear-btn pear-btn-danger pear-btn-xs archive-delete" data-name="'+esc(r.name)+'" data-rows="'+esc(r.estimated_rows)+'">删除</button>';
                 return '<tr><td>'+esc(r.title)+'</td><td>'+esc(r.name)+'</td><td>'+(r.base || r.legacy ? '-' : esc(r.start_date)+' - '+esc(r.end_date))+'</td><td>'+esc(r.estimated_rows)+'</td><td>'+esc((r.bytes/1048576).toFixed(2))+' MB</td><td>'+esc(r.created_at || '-')+'</td><td>'+(r.base?'当前日志（受保护）':(r.legacy?'旧版归档（受保护）':(r.protected?'当前周期（受保护）':'历史归档')))+'</td><td>'+action+'</td></tr>';
             }).join('');
             $('#archive-rows').html(html || '<tr><td colspan="8">暂无归档记录</td></tr>');
@@ -63,12 +63,10 @@ layui.use(['jquery','layer','laypage'], function () {
     }
     $('#archive-search,#archive-refresh').on('click',function(){current=1;load();});
     $(document).on('click','.archive-view',function(){showPreview($(this).attr('data-name'));});
-    $(document).on('click','.archive-delete',function(){var name=$(this).attr('data-name');
-        api('/access/archive/preview',{name:name,page:1,limit:1},function(data){
-            layer.prompt({title:'删除 '+name+'（'+data.total+' 条）。删除后无法恢复，请确认备份并输入完整表名',formType:0},function(value,index){
-                if(value!==name){layer.msg('输入的表名不一致',{icon:2});return;}
-                api('/access/archive/delete',{name:name,confirmation:value},function(result){layer.close(index);layer.msg(result.audit_recorded ? '归档表已删除' : '归档表已删除，但结果审计写入失败，请检查日志',{icon:result.audit_recorded ? 1 : 2});load();},'POST');
-            });
+    $(document).on('click','.archive-delete',function(){var name=$(this).attr('data-name'), rows=$(this).attr('data-rows');
+        layer.prompt({title:'删除 '+name+'（约 '+rows+' 条）。删除后无法恢复，请确认备份并输入完整表名',formType:0},function(value,index){
+            if(value!==name){layer.msg('输入的表名不一致',{icon:2});return;}
+            api('/access/archive/delete',{name:name,confirmation:value},function(result){layer.close(index);layer.msg(result.audit_recorded ? '归档表已删除' : '归档表已删除，但结果审计写入失败，请检查日志',{icon:result.audit_recorded ? 1 : 2});load();},'POST');
         });
     });
     api('/user/me',{},function(identity){canDelete=identity.username==='admin' && (identity.roles || []).some(function(r){return r.name==='super_admin';});load();});

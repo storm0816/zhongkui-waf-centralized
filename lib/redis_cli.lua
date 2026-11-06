@@ -701,18 +701,20 @@ function _M.list_due_summaries(pending_key, due_at, limit)
 end
 
 function _M.reschedule_summary(key, pending_key, member, due_at, expire_seconds)
+    local members = type(member) == "table" and member or {member}
     local red, err = _M.get_connection()
     if not red then return nil, err end
     local res
     local script = [[
         if redis.call('exists', KEYS[1]) == 0 then
-            redis.call('zrem', KEYS[2], ARGV[1])
+            redis.call('zrem', KEYS[2], unpack(ARGV, 3))
             return 0
         end
-        redis.call('expire', KEYS[1], ARGV[3])
-        return redis.call('zadd', KEYS[2], ARGV[2], ARGV[1])
+        redis.call('expire', KEYS[1], ARGV[2])
+        redis.call('zrem', KEYS[2], unpack(ARGV, 3))
+        return redis.call('zadd', KEYS[2], ARGV[1], ARGV[3])
     ]]
-    res, err = red:eval(script, 2, key, pending_key, member, due_at, expire_seconds)
+    res, err = red:eval(script, 2, key, pending_key, due_at, expire_seconds, unpack(members))
     _M.close_connection(red)
     return res, err
 end
@@ -727,11 +729,12 @@ function _M.remove_pending_summary(pending_key, member)
 end
 
 function _M.complete_summary(key, pending_key, member)
+    local members = type(member) == "table" and member or {member}
     local red, err = _M.get_connection()
     if not red then return nil, err end
     local res
-    res, err = red:eval("redis.call('del',KEYS[1]); return redis.call('zrem',KEYS[2],ARGV[1])", 2,
-        key, pending_key, member)
+    res, err = red:eval("redis.call('del',KEYS[1]); return redis.call('zrem',KEYS[2],unpack(ARGV))", 2,
+        key, pending_key, unpack(members))
     _M.close_connection(red)
     return res, err
 end

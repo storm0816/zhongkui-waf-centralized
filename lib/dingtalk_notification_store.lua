@@ -224,8 +224,8 @@ function _M.add_summary_block(domain, interval_minutes, summary_time)
     local bucket, normalized_time = summary_bucket(seconds, summary_time)
     if not bucket then return nil, "invalid summary time" end
     local key = constants.KEY_REDIS_DINGTALK_SUMMARY_PREFIX .. ngx.md5(domain) .. ":" .. seconds .. ":" .. bucket
-    local member = cjson.encode({domain=domain, interval_minutes=math.floor(seconds / 60),
-        summary_time=normalized_time, bucket=bucket})
+    -- Array order is stable across workers; JSON object field order is not.
+    local member = cjson.encode({domain, math.floor(seconds / 60), normalized_time, bucket})
     if not member then return nil, "encode summary member failed" end
     local count, err = redis_cli.increment_summary(key, constants.KEY_REDIS_DINGTALK_SUMMARY_PENDING,
         member, math.max(seconds * 3, SUMMARY_RETRY_TTL_SECONDS), bucket + seconds)
@@ -237,30 +237,43 @@ function _M.list_due_summary_blocks(now, limit)
     local members, err = redis_cli.list_due_summaries(constants.KEY_REDIS_DINGTALK_SUMMARY_PENDING,
         now, limit or 200)
     if not members then return nil, err end
-    local rows = {}
+    local rows, by_key = {}, {}
     for _, member in ipairs(members) do
         local item = cjson.decode(member)
         if type(item) == "table" then
-            item.member = member
+            if item[1] then
+                item = {domain=item[1], interval_minutes=item[2], summary_time=item[3], bucket=item[4]}
+            end
             item.interval_minutes = tonumber(item.interval_minutes) or 0
             item.summary_time = normalize_summary_time(item.summary_time) or "00:00"
             item.bucket = tonumber(item.bucket) or 0
             item.domain = _M.normalize_domain(item.domain)
             item.key = constants.KEY_REDIS_DINGTALK_SUMMARY_PREFIX .. ngx.md5(item.domain)
                 .. ":" .. (item.interval_minutes * 60) .. ":" .. item.bucket
-            local value, get_err = redis_cli.get(item.key)
-            if get_err then return nil, get_err end
-            item.block_count = tonumber(value) or 0
-            rows[#rows + 1] = item
+            local existing = by_key[item.key]
+            if existing then
+                existing.members[#existing.members + 1] = member
+            else
+                item.member = member
+                item.members = {member}
+                by_key[item.key] = item
+                rows[#rows + 1] = item
+            end
         else
             redis_cli.remove_pending_summary(constants.KEY_REDIS_DINGTALK_SUMMARY_PENDING, member)
         end
+    end
+    for _, item in ipairs(rows) do
+        local value, get_err = redis_cli.get(item.key)
+        if get_err then return nil, get_err end
+        item.block_count = tonumber(value) or 0
     end
     return rows
 end
 
 function _M.complete_summary_block(item)
-    return redis_cli.complete_summary(item.key, constants.KEY_REDIS_DINGTALK_SUMMARY_PENDING, item.member)
+    return redis_cli.complete_summary(item.key, constants.KEY_REDIS_DINGTALK_SUMMARY_PENDING,
+        item.members or item.member)
 end
 
 function _M.add_local_summary_block(domain, interval_minutes, summary_time)
@@ -295,7 +308,7 @@ end
 function _M.retry_summary_block(item, err)
     if config.is_centralized_mode() then
         return redis_cli.reschedule_summary(item.key, constants.KEY_REDIS_DINGTALK_SUMMARY_PENDING,
-            item.member, ngx.time() + SUMMARY_RETRY_SECONDS, SUMMARY_RETRY_TTL_SECONDS)
+            item.members or item.member, ngx.time() + SUMMARY_RETRY_SECONDS, SUMMARY_RETRY_TTL_SECONDS)
     end
     return mysql.query("UPDATE waf_dingtalk_summary_pending SET attempt_count=attempt_count+1,retry_at="
         .. "DATE_ADD(NOW(),INTERVAL " .. SUMMARY_RETRY_SECONDS .. " SECOND),last_error="

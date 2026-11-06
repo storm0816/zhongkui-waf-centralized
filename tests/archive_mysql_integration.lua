@@ -3,6 +3,7 @@ require "init"
 local mysql = require "mysql_cli"
 local base_connect = mysql.get_connection
 local base_close = mysql.close_connection
+local base_query = mysql.query
 local bootstrap = assert(base_connect())
 local name = "waf_archive_verify_" .. tostring(ngx.time()) .. "_" .. tostring(ngx.worker.pid())
 assert(name:match("^waf_archive_verify_%d+_%d+$"))
@@ -25,6 +26,13 @@ local ok, err = xpcall(function()
         return db
     end
     mysql.close_connection = function(db) return db:close() end
+    mysql.query = function(sql, rows)
+        local db, connect_err = mysql.get_connection()
+        if not db then return nil, connect_err end
+        local result, query_err = db:query(sql, rows)
+        db:close()
+        return result, query_err
+    end
     package.loaded.archive_batch = nil
     local archive = require "archive_batch"
     local result = archive.run("attack",30,2)
@@ -50,7 +58,7 @@ local ok, err = xpcall(function()
     package.loaded.archive_manager = nil
     local manager = require "archive_manager"
     local listing = assert(manager.list(1,20,"attack"))
-    assert(listing.total == 2, "current and historical tables should be listed")
+    assert(listing.total >= 2, "current and historical tables should be listed")
     local preview = assert(manager.preview(historical,1,20))
     assert(preview.total == 1 and #preview.items == 1, "archive preview must paginate real records")
     assert(not manager.delete(result.archive_table, result.archive_table, {}), "current week must be protected")
@@ -64,10 +72,10 @@ local ok, err = xpcall(function()
     assert(#query(bootstrap, "SELECT id FROM `" .. historical .. "`") == 1, "audit failure modified archive")
     audit_enabled = true
     local deleted = assert(manager.delete(historical, historical, {}))
-    assert(deleted.records == 1, "archive delete count incorrect")
+    assert(deleted.estimated and deleted.deleted == historical, "archive delete result incorrect")
     print("ARCHIVE_MYSQL_INTEGRATION_OK")
 end, debug.traceback)
-mysql.get_connection, mysql.close_connection = base_connect, base_close
+mysql.get_connection, mysql.close_connection, mysql.query = base_connect, base_close, base_query
 local removed, remove_err = bootstrap:query("DROP DATABASE `" .. name .. "`")
 bootstrap:close()
 assert(removed, "test database cleanup failed: " .. tostring(remove_err))

@@ -2,9 +2,11 @@ package.path = "admin/lua/?.lua;lib/?.lua;" .. package.path
 ngx = {quote_sql_str=function(s) return "'" .. tostring(s):gsub("'", "''") .. "'" end}
 local dropped, locked, audit_ok = false, true, true
 local db = {}
+function db:set_timeout(value) assert(value == 5000 or value == 30000) end
 function db:query(sql)
-    if sql:find("INFORMATION_SCHEMA",1,true) then return {{TABLE_NAME="attack_log_archive_20261019_20261025"}} end
-    if sql:find("COUNT",1,true) then return {{total=3}} end
+    if sql:find("INFORMATION_SCHEMA",1,true) then return {{TABLE_NAME="attack_log_archive_20261019_20261025",TABLE_ROWS=3}} end
+    if sql:find("FROM `waf_dingtalk_failure_log`",1,true) then return {{id="1",domain="demo.test"}} end
+    assert(not sql:find("COUNT",1,true), "archive delete must not scan all rows")
     if sql:find("DROP TABLE",1,true) then dropped=true; return {} end
     error("unexpected query: " .. sql)
 end
@@ -25,10 +27,7 @@ package.preload.mysql_cli = function()
             {TABLE_NAME="dingtalk_notification_archive_20261019_20261025",TABLE_ROWS=3},
             {TABLE_NAME="attack_log_archive_20261019_20261025_extra",TABLE_ROWS=100}
         } end
-        if sql:find("FROM `waf_dingtalk_failure_log`",1,true) then
-            assert(not sql:find("COUNT",1,true), "current table must not be fully counted")
-            return {{id="1",domain="demo.test"}}
-        end
+        assert(not sql:find("COUNT",1,true), "archive preview must not scan all rows")
         error("unexpected query: " .. sql)
     end, get_connection=function() return db end, close_connection=function() end}
 end
@@ -72,5 +71,5 @@ assert(not manager.delete(historical, historical, {}))
 assert(not dropped)
 audit_ok=true
 local result = assert(manager.delete(historical, historical, {}))
-assert(dropped and result.records == 3)
+assert(dropped and result.estimated and result.records == 3)
 print("ARCHIVE_MANAGER_OK")
