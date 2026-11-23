@@ -21,7 +21,8 @@ local redis_config = get_system_config("redis")
 local host = redis_config.host
 local port = redis_config.port
 local password = redis_config.password
-local poolSize = redis_config.poolSize
+local poolSize = math.max(1, math.floor(tonumber(redis_config.poolSize) or 10))
+local logPoolSize = math.max(1, math.floor(tonumber(redis_config.logPoolSize) or 2))
 local db = tonumber(redis_config.db) or 0
 local ssl = lower(redis_config.ssl) == 'on' and true or false
 
@@ -175,11 +176,19 @@ end
 
 --local filterName = "blackIpFilter"
 
-function _M.get_connection()
+function _M.get_connection(log_only)
     if should_skip_connect() then
         return nil, "redis degrade window active"
     end
 
+    local phase = ngx.get_phase()
+    local ctx = not log_only and (phase == "access" or phase == "rewrite") and ngx.ctx
+    if ctx then
+        ctx.waf_redis_deadline = ctx.waf_redis_deadline or (ngx.now() + 0.3)
+        if ctx.waf_redis_failed or ngx.now() >= ctx.waf_redis_deadline then
+            return nil, "redis request budget exhausted"
+        end
+    end
     local red, err1 = redis:new()
     if not red then
         ngx.log(ngx.ERR, "failed to new redis:", err1)
@@ -187,13 +196,33 @@ function _M.get_connection()
         return nil, err1
     end
 
-    red:set_timeouts(connect_timeout, send_timeout, read_timeout)
-
-    local ok, err = red:connect(host, port or 6379, { ssl = ssl, pool_size = poolSize })
+    local function apply_timeouts()
+        if ctx then
+            local remaining = math.floor((ctx.waf_redis_deadline - ngx.now()) * 1000)
+            if remaining <= 0 then return nil end
+            local cap = math.min(100, remaining)
+            red:set_timeouts(math.min(cap, connect_timeout), math.min(cap, send_timeout), math.min(cap, read_timeout))
+        else
+            red:set_timeouts(log_only and 200 or connect_timeout, send_timeout, read_timeout)
+        end
+        return true
+    end
+    local function close_on_budget()
+        if apply_timeouts() then return false end
+        red:close()
+        return true
+    end
+    if not apply_timeouts() then return nil, "redis request budget exhausted" end
+    local options = { ssl = ssl, pool_size = log_only and logPoolSize or poolSize, backlog = log_only and 1 or 8 }
+    if log_only then
+        options.pool = tostring(host) .. ":" .. tostring(port or 6379) .. ":attack-log"
+    end
+    local ok, err = red:connect(host, port or 6379, options)
 
     if not ok then
+        if ctx then ctx.waf_redis_failed = true end
         ngx.log(ngx.ERR, "failed to connect: ", err .. "\n")
-        mark_failure(err)
+        if not log_only and err ~= "too many waiting connect operations" then mark_failure(err) end
         return nil, err
     end
 
@@ -202,35 +231,55 @@ function _M.get_connection()
         times, err = red:get_reused_times()
 
         if times == 0 then
+            if close_on_budget() then return nil, "redis request budget exhausted" end
             local res, err2 = red:auth(password)
             if not res then
+                if ctx then ctx.waf_redis_failed = true end
                 ngx.log(ngx.ERR, "failed to authenticate: ", err2)
-                mark_failure(err2)
+                red:close()
+                if not log_only then mark_failure(err2) end
                 return nil, err2
             end
         end
     end
 
+    if close_on_budget() then return nil, "redis request budget exhausted" end
     local ok_db, err_db = red:select(db)
     if not ok_db then
+        if ctx then ctx.waf_redis_failed = true end
         ngx.log(ngx.ERR, "failed to select redis db ", db, ": ", err_db)
-        mark_failure(err_db)
+        red:close()
+        if not log_only then mark_failure(err_db) end
         return nil, err_db
     end
 
-    mark_success()
+    if close_on_budget() then return nil, "redis request budget exhausted" end
+    if not log_only then mark_success() end
     return red, err
 end
 
 function _M.close_connection(red)
-    -- put it into the connection pool of size 100,
-    -- with 10 seconds max idle time
-    local ok, err = red:set_keepalive(10000, 100)
+    local ok, err = red:set_keepalive(10000)
     if not ok then
         ngx.log(ngx.ERR, "failed to set keepalive: ", err)
     end
 
     return ok, err
+end
+
+function _M.push_log_batch(key, values, ttl)
+    local red, err = _M.get_connection(true)
+    if not red then return nil, err end
+    local ok
+    ok, err = red:rpush(key, unpack(values))
+    if not ok then
+        red:close()
+        return nil, err
+    end
+    if ttl and ttl > 0 then red:expire(key, ttl) end
+    guard_queue_length(red, key)
+    _M.close_connection(red)
+    return true
 end
 
 function _M.is_available()
@@ -259,14 +308,16 @@ function _M.get_status()
 end
 
 function _M.set(key, value, expire_time)
-    local red, _ = _M.get_connection()
-    local ok, err = nil, nil
+    local red, err = _M.get_connection()
+    local ok
     if red then
-        ok, err = red:set(key, value)
+        if expire_time and expire_time > 0 then
+            ok, err = red:set(key, value, "EX", expire_time)
+        else
+            ok, err = red:set(key, value)
+        end
         if not ok then
             ngx.log(ngx.ERR, "failed to set key: " .. key .. " ", err)
-        elseif expire_time and expire_time > 0 then
-            red:expire(key, expire_time)
         end
 
         _M.close_connection(red)
@@ -335,7 +386,10 @@ function _M.get(key)
     if red then
         value, err = red:get(key)
         if not value then
+            local phase = ngx.get_phase()
+            if phase == "access" or phase == "rewrite" then ngx.ctx.waf_redis_failed = true end
             ngx.log(ngx.ERR, "failed to get key: " .. key, err)
+            red:close()
             return value, err
         end
         if value == ngx.null then

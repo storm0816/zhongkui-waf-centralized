@@ -9,9 +9,23 @@ local _M = {}
 
 local SESSION_PREFIX = "waf:admin:session:"
 local PENDING_PREFIX = "waf:admin:login:pending:"
-local SESSION_TTL = 1800
+local DEFAULT_SESSION_MINUTES = 30
 local PENDING_TTL = 300
 local schema_ready = false
+
+function _M.validate_session_minutes(value)
+    if type(value) ~= "number" and type(value) ~= "string" then return nil end
+    local minutes = tonumber(value)
+    if minutes and minutes >= 1 and minutes <= 1440 and minutes % 1 == 0 then
+        return minutes
+    end
+end
+
+function _M.session_minutes()
+    local auth = config.get_system_config("auth")
+    return (type(auth) == "table" and _M.validate_session_minutes(auth.session_minutes))
+        or DEFAULT_SESSION_MINUTES
+end
 
 local function quote(value)
     return ngx.quote_sql_str(tostring(value or ""))
@@ -304,7 +318,7 @@ function _M.create_session(user, client_ip, user_agent)
         mfa_verified = true,
         created_at = ngx.time()
     }
-    local ok, set_err = redis.set(SESSION_PREFIX .. session_id, cjson.encode(identity), SESSION_TTL)
+    local ok, set_err = redis.set(SESSION_PREFIX .. session_id, cjson.encode(identity), _M.session_minutes() * 60)
     if not ok then
         return nil, set_err
     end
@@ -338,8 +352,8 @@ function _M.get_session(session_id)
     end
     identity.permissions = _M.get_permissions(current_user.id)
     identity.roles = _M.get_roles(current_user.id)
-    redis.set(SESSION_PREFIX .. session_id, cjson.encode(identity), SESSION_TTL)
-    return identity
+    local renewed = redis.set(SESSION_PREFIX .. session_id, cjson.encode(identity), _M.session_minutes() * 60)
+    return identity, renewed
 end
 
 function _M.delete_session(session_id)

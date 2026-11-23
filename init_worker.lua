@@ -502,6 +502,7 @@ if is_global_option_on("waf") then
                 start_master_timer("replay_retry_markers", 120, 115, 110, sql.replay_retry_markers)
                 start_master_timer("security_record_retention_auto", 60, 20, 50, sql.archive_security_records_auto)
                 start_master_timer("blocking_record_retention_auto", 60, 30, 50, sql.archive_blocking_records_auto)
+                start_master_timer("traffic_stats_archive", 60, 45, 50, sql.archive_traffic_stats_auto)
                 start_master_timer("dingtalk_block_summary", 60, 40, 50, dingtalk.flush_block_summaries)
                 -- 节点心跳每 30s 上报一次，这里也按 30s 落库，避免 120s 边界抖动导致页面误判离线。
                 start_master_timer("cluster_nodes_to_mysql", 30, 5, 25, sql.write_cluster_nodes_to_mysql)
@@ -517,6 +518,7 @@ if is_global_option_on("waf") then
                 utils.start_timer_every(2, sql.write_sql_queue_to_mysql, constants.KEY_SENSITIVE_DISCOVERY)
                 utils.start_timer_every(60, sql.archive_security_records_auto)
                 utils.start_timer_every(60, sql.archive_blocking_records_auto)
+                utils.start_timer_every(60, sql.archive_traffic_stats_auto)
                 utils.start_timer_every(60, dingtalk.flush_block_summaries)
             end
         end
@@ -530,6 +532,7 @@ if is_global_option_on("waf") then
     -- 异步加载 落地文件ipblacklist 导入到 Redis，启动时的初始化
     -- 将 Redis blacklist 导入到 ipmatcher
     if centralized_mode then
+        require("attack_log_buffer").start()
         if master_node and is_timer_owner then
             ngx.timer.at(0.1, safe_restore_master_rule_sources)
             -- master 定时发布规则快照，node 按版本增量拉取。

@@ -172,10 +172,10 @@ function _M.is_black_ip()
             exists = true
         else
             if is_system_option_on("redis") then
-                exists = redis_cli.get(constants.KEY_BLACKIP_PREFIX .. ip)
-                -- only use local shadow when redis is currently unavailable;
-                -- if redis is available and key does not exist, treat as unblocked.
-                if not exists and not redis_cli.is_available() then
+                local err
+                exists, err = redis_cli.get(constants.KEY_BLACKIP_PREFIX .. ip)
+                -- A failed lookup is not an authoritative Redis miss.
+                if not exists and err then
                     exists = blackip:get(ip)
                 end
             else

@@ -57,21 +57,6 @@ local function normalize_response_body(action, request_id, client_ip, attack_tim
     return truncate_response_body(body)
 end
 
-local function write_attack_log_to_redis(log_data)
-    local redis_cli = require "redis_cli"
-    local redis_value, err = cjson_encode(log_data)
-
-    if not redis_value then
-        ngx.log(ngx.ERR, "failed to encode json for redis: ", err)
-        return
-    end
-
-    local ok, err = redis_cli.rpush(constants.KEY_REDIS_QUEUE_ATTACK_LOG, redis_value, get_system_config('redis').expire_time)
-    if not ok then
-        ngx.log(ngx.ERR, "failed to push attack log to redis queue: ", err)
-    end
-end
-
 local function write_attack_log()
     local ctx = ngx.ctx
     local rule_table = ctx.rule_table
@@ -165,10 +150,7 @@ local function write_attack_log()
     end
 
     if is_system_option_on('centralized') then
-        -- 使用 ngx.timer.at 异步写入 Redis
-        ngx.timer.at(0, function()
-            write_attack_log_to_redis(log_table)
-        end)
+        require("attack_log_buffer").enqueue(log_table)
     end
 
     if is_system_option_on("mysql") and not is_system_option_on('centralized') then

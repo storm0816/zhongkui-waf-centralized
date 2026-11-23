@@ -22,7 +22,7 @@ package.preload.mysql_cli = function()
     return {get_connection=function() return db end, close_connection=function() closed=true end}
 end
 local archive = require "archive_batch"
-for _, kind in ipairs({"attack", "sensitive", "blocking", "dingtalk", "audit"}) do
+for _, kind in ipairs({"attack", "sensitive", "blocking", "dingtalk", "audit", "traffic"}) do
     calls, fail, closed = {}, nil, false
     local result = archive.run(kind, 30, 5000)
     assert(result.code == 0 and result.inserted == 2 and result.deleted == 2 and closed)
@@ -31,6 +31,10 @@ for _, kind in ipairs({"attack", "sensitive", "blocking", "dingtalk", "audit"}) 
     assert(calls[8]:find("id IN (10,20)", 1, true))
     assert(calls[9]:find("id IN (10,20)", 1, true))
     assert(calls[10] == "COMMIT")
+    if kind == "traffic" then
+        assert(calls[3]:find("request_date", 1, true) and calls[3]:find("DATE_FORMAT(CURDATE() - INTERVAL 30 DAY", 1, true))
+        assert(calls[7]:find("DATE_FORMAT(CURDATE() - INTERVAL 30 DAY", 1, true))
+    end
 end
 for _, operation in ipairs({"INSERT INTO", "DELETE FROM"}) do
     calls, fail, closed = {}, operation, false

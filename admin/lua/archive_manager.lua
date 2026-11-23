@@ -9,7 +9,8 @@ local types = {
     {kind="sensitive", base="sensitive_discovery", prefix="sensitive_discovery_archive_", title="敏感数据发现", columns={"id","last_seen","server_name","node_ip","request_uri","rule_name","matched_sample","match_count","status"}},
     {kind="blocking", base="ip_block_log", prefix="ip_block_log_archive_", title="IP封禁日志", columns={"id","start_time","server_name","ip","block_reason","action","block_duration","end_time"}},
     {kind="dingtalk", base="waf_dingtalk_failure_log", prefix="dingtalk_notification_archive_", title="钉钉发送记录", columns={"id","occurred_at","domain","ip","block_reason","action","send_status","error_message"}},
-    {kind="audit", base="waf_admin_audit_log", prefix="waf_admin_audit_archive_", title="账号审计", columns={"id","created_at","username","action","target","client_ip","result","detail"}}
+    {kind="audit", base="waf_admin_audit_log", prefix="waf_admin_audit_archive_", title="账号审计", columns={"id","created_at","username","action","target","client_ip","result","detail"}},
+    {kind="traffic", base="traffic_stats", prefix="traffic_stats_archive_", title="地域访问统计", columns={"id","request_date","ip_country_code","ip_country_cn","ip_province_cn","ip_city_cn","request_times","attack_times","block_times"}}
 }
 local kind_order = {}
 for index, item in ipairs(types) do kind_order[item.kind] = index end
@@ -109,7 +110,7 @@ end
 
 function _M.delete(name, confirmation, identity)
     local item, _, end_date, legacy, base = classify(name)
-    if not item or confirmation ~= name then return nil, "归档表名或确认内容无效" end
+    if not item or confirmation ~= "DELETE" then return nil, "归档表名或确认内容无效" end
     if base or legacy then return nil, "当前日志表或旧版兼容归档表受保护，不能删除" end
     local current = archive.current_week()
     if not current then return nil, "无法确定当前归档周期" end
@@ -141,6 +142,36 @@ function _M.delete(name, confirmation, identity)
         return nil, "删除归档表失败，请查看服务日志"
     end
     return {deleted=name, records=estimated_rows, estimated=true, audit_recorded=not not audited}
+end
+
+function _M.delete_many(names, confirmation, identity)
+    if confirmation ~= "DELETE" or type(names) ~= "string" or #names > 4096 then
+        return nil, "请确认输入 DELETE 并选择归档表"
+    end
+    local current = archive.current_week()
+    if not current then return nil, "无法确定当前归档周期" end
+    local items, seen = {}, {}
+    for name in names:gmatch("[^,]+") do
+        local item, _, end_date, legacy, base = classify(name)
+        if not item or base or legacy or end_date >= current or seen[name] then
+            return nil, "所选归档表包含无效、重复或受保护的表"
+        end
+        seen[name] = true
+        items[#items + 1] = name
+    end
+    if #items == 0 or #items > 50 or table.concat(items, ",") ~= names then
+        return nil, "请选择 1-50 张不同的历史归档表"
+    end
+    local deleted, failed = {}, {}
+    for _, name in ipairs(items) do
+        local result, err = _M.delete(name, confirmation, identity)
+        if result then
+            deleted[#deleted + 1] = result
+        else
+            failed[#failed + 1] = {name=name, error=err or "删除失败"}
+        end
+    end
+    return {deleted=deleted, failed=failed, total=#items}
 end
 
 return _M

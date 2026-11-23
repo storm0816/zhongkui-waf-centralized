@@ -73,6 +73,13 @@
 						<div class="layui-card-body">
 							<div class="layui-form-item"><label class="layui-form-label" style="width:auto;">所有用户强制 MFA</label><div class="layui-input-block"><input type="checkbox" name="mfa_required" lay-skin="switch" title="ON|OFF"></div></div>
 							<div class="layui-form-mid layui-word-aux">开启后，未绑定用户会在下次登录时完成 MFA 绑定。</div>
+							<div class="layui-form-item">
+								<label class="layui-form-label" for="session-minutes">会话有效期</label>
+								<div class="layui-input-block">
+									<input id="session-minutes" type="number" name="session_minutes" value="30" min="1" max="1440" step="1" lay-verify="required" aria-describedby="session-minutes-help" class="layui-input">
+									<div id="session-minutes-help" class="layui-word-aux">单位：分钟（1–1440）。登录验证成功后重新计时。</div>
+								</div>
+							</div>
 							<div class="layui-input-block"><button type="submit" class="pear-btn pear-btn-primary btn-save" lay-submit lay-filter="filter-form-auth-save" style="display:none;">保存</button></div>
 						</div>
 					</div>

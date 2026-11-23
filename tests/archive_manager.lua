@@ -55,21 +55,36 @@ assert(audit.total == 1 and audit.items[1].base)
 local sensitive = assert(manager.list(1,20,"sensitive"))
 assert(sensitive.total == 1 and sensitive.items[1].name == "sensitive_discovery")
 local historical = "attack_log_archive_20261019_20261025"
-assert(not manager.delete("attack_log", "attack_log", {}))
-assert(not manager.delete("waf_dingtalk_failure_log", "waf_dingtalk_failure_log", {}))
-assert(not manager.delete("waf_admin_audit_log", "waf_admin_audit_log", {}))
-assert(not manager.delete("attack_log_archive", "attack_log_archive", {}))
-assert(not manager.delete(historical .. ";DROP", historical .. ";DROP", {}))
+assert(not manager.delete("attack_log", "DELETE", {}))
+assert(not manager.delete("waf_dingtalk_failure_log", "DELETE", {}))
+assert(not manager.delete("waf_admin_audit_log", "DELETE", {}))
+assert(not manager.delete("attack_log_archive", "DELETE", {}))
+assert(not manager.delete(historical .. ";DROP", "DELETE", {}))
 assert(not manager.delete(historical, "wrong", {}))
-assert(not manager.delete("attack_log_archive_20261102_20261108", "attack_log_archive_20261102_20261108", {}))
+assert(not manager.delete("attack_log_archive_20261102_20261108", "DELETE", {}))
+assert(not manager.delete_many(historical .. ",attack_log", "DELETE", {}))
+assert(not manager.delete_many(historical .. "," .. historical, "DELETE", {}))
+assert(not manager.delete_many(historical .. ",", "DELETE", {}))
+assert(not manager.delete_many(historical, "wrong", {}))
 assert(not dropped)
 locked=false
-assert(not manager.delete(historical, historical, {}))
+assert(not manager.delete(historical, "DELETE", {}))
 assert(not dropped)
 locked=true; audit_ok=false
-assert(not manager.delete(historical, historical, {}))
+assert(not manager.delete(historical, "DELETE", {}))
 assert(not dropped)
 audit_ok=true
-local result = assert(manager.delete(historical, historical, {}))
+local result = assert(manager.delete(historical, "DELETE", {}))
 assert(dropped and result.estimated and result.records == 3)
+local original_delete = manager.delete
+manager.delete = function(name) return {deleted=name} end
+local batch = assert(manager.delete_many(historical .. ",dingtalk_notification_archive_20261019_20261025", "DELETE", {}))
+assert(batch.total == 2 and #batch.deleted == 2 and #batch.failed == 0)
+manager.delete = function(name)
+    if name == historical then return nil, "数据库拒绝删除" end
+    return {deleted=name}
+end
+batch = assert(manager.delete_many(historical .. ",dingtalk_notification_archive_20261019_20261025", "DELETE", {}))
+assert(batch.total == 2 and #batch.deleted == 1 and #batch.failed == 1 and batch.failed[1].name == historical)
+manager.delete = original_delete
 print("ARCHIVE_MANAGER_OK")

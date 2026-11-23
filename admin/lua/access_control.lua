@@ -87,6 +87,11 @@ local function handle()
         local result, err = require("archive_manager").delete(values.name, values.confirmation, user.get_current_user())
         if not result then return respond(400, err) end
         return respond(200, "归档表已删除", result)
+    elseif uri == "/access/archive/delete-batch" then
+        if ngx.req.get_method() ~= "POST" or not has_role(user.get_current_user(), "super_admin") then return respond(403, "仅超级管理员可以批量删除归档") end
+        local result, err = require("archive_manager").delete_many(values.names, values.confirmation, user.get_current_user())
+        if not result then return respond(400, err) end
+        return respond(200, "批量删除已执行", result)
     elseif uri == "/access/user/create" then
         local username = tostring(values.username or ""):match("^%s*(.-)%s*$")
         local role_id = tonumber(values.role_id)

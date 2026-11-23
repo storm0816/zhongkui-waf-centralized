@@ -18,9 +18,9 @@
 </head>
 <body class="pear-container">
 <div class="archive-page"><div class="layui-card"><div class="layui-card-body">
-    <div class="archive-toolbar"><select id="archive-kind" aria-label="日志类型"><option value="">全部日志类型</option><option value="attack">攻击事件</option><option value="sensitive">敏感数据发现</option><option value="blocking">IP封禁日志</option><option value="dingtalk">钉钉发送记录</option><option value="audit">账号审计</option></select><button id="archive-search" type="button" class="pear-btn pear-btn-primary">查询</button><button id="archive-refresh" type="button" class="pear-btn">刷新</button></div>
+    <div class="archive-toolbar"><select id="archive-kind" aria-label="日志类型"><option value="">全部日志类型</option><option value="attack">攻击事件</option><option value="sensitive">敏感数据发现</option><option value="blocking">IP封禁日志</option><option value="dingtalk">钉钉发送记录</option><option value="audit">账号审计</option><option value="traffic">地域访问统计</option></select><button id="archive-search" type="button" class="pear-btn pear-btn-primary">查询</button><button id="archive-refresh" type="button" class="pear-btn">刷新</button><button id="archive-delete-selected" type="button" class="pear-btn pear-btn-danger" disabled hidden>批量删除</button></div>
     <div class="archive-note">各类型当前日志表置顶，可查看但不可删除；账号审计记录登录、账号和权限操作。记录数为数据库估算值。归档表名日期代表归档周期，并非日志发生时间；当前或未来归档周期不可删除。删除历史归档前请确认已有数据库备份。</div>
-    <div class="archive-table"><table class="layui-table"><thead><tr><th>日志类型</th><th>表名</th><th>表名日期范围</th><th>记录数（约）</th><th>占用空间</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead><tbody id="archive-rows"></tbody></table></div><div id="archive-pages"></div>
+    <div class="archive-table"><table class="layui-table"><thead><tr><th style="width:36px"><input id="archive-select-all" type="checkbox" aria-label="选择本页可删除归档"></th><th>日志类型</th><th>表名</th><th>表名日期范围</th><th>记录数（约）</th><th>占用空间</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead><tbody id="archive-rows"></tbody></table></div><div id="archive-pages"></div>
 </div></div></div>
 <script src="../../component/layui/layui.js"></script><script src="../../component/pear/pear.js"></script>
 <script>
@@ -40,14 +40,22 @@ layui.use(['jquery','layer','laypage'], function () {
         laypage.render({elem:elem, count:data.total, curr:data.page, limit:data.limit, limits:[10,20,50,100], layout:['prev','page','next','count','limit','skip'],
             jump:function(obj, first) { if (!first) callback(obj.curr,obj.limit); }});
     }
+    function selectedNames() { return $('.archive-select:checked').map(function(){return $(this).val();}).get(); }
+    function updateSelection() {
+        var selected=selectedNames().length, available=$('.archive-select').length;
+        $('#archive-delete-selected').prop('disabled',!selected).text('批量删除'+(selected?'（'+selected+'）':''));
+        $('#archive-select-all').prop('checked',available>0 && selected===available);
+    }
     function load() {
         api('/access/archive/list', {page:current,limit:limit,kind:$('#archive-kind').val()}, function(data) {
             var html=data.items.map(function(r) {
                 var action='<button type="button" class="pear-btn pear-btn-primary pear-btn-xs archive-view" data-name="'+esc(r.name)+'">查看</button>';
                 if (canDelete && !r.protected) action+=' <button type="button" class="pear-btn pear-btn-danger pear-btn-xs archive-delete" data-name="'+esc(r.name)+'" data-rows="'+esc(r.estimated_rows)+'">删除</button>';
-                return '<tr><td>'+esc(r.title)+'</td><td>'+esc(r.name)+'</td><td>'+(r.base || r.legacy ? '-' : esc(r.start_date)+' - '+esc(r.end_date))+'</td><td>'+esc(r.estimated_rows)+'</td><td>'+esc((r.bytes/1048576).toFixed(2))+' MB</td><td>'+esc(r.created_at || '-')+'</td><td>'+(r.base?'当前日志（受保护）':(r.legacy?'旧版归档（受保护）':(r.protected?'当前周期（受保护）':'历史归档')))+'</td><td>'+action+'</td></tr>';
+                var select=canDelete && !r.protected ? '<input type="checkbox" class="archive-select" value="'+esc(r.name)+'" aria-label="选择 '+esc(r.name)+'">' : '';
+                return '<tr><td>'+select+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.name)+'</td><td>'+(r.base || r.legacy ? '-' : esc(r.start_date)+' - '+esc(r.end_date))+'</td><td>'+esc(r.estimated_rows)+'</td><td>'+esc((r.bytes/1048576).toFixed(2))+' MB</td><td>'+esc(r.created_at || '-')+'</td><td>'+(r.base?'当前日志（受保护）':(r.legacy?'旧版归档（受保护）':(r.protected?'当前周期（受保护）':'历史归档')))+'</td><td>'+action+'</td></tr>';
             }).join('');
-            $('#archive-rows').html(html || '<tr><td colspan="8">暂无归档记录</td></tr>');
+            $('#archive-rows').html(html || '<tr><td colspan="9">暂无归档记录</td></tr>');
+            updateSelection();
             pages('archive-pages',data,function(p,l){current=p;limit=l;load();});
         });
     }
@@ -63,13 +71,32 @@ layui.use(['jquery','layer','laypage'], function () {
     }
     $('#archive-search,#archive-refresh').on('click',function(){current=1;load();});
     $(document).on('click','.archive-view',function(){showPreview($(this).attr('data-name'));});
-    $(document).on('click','.archive-delete',function(){var name=$(this).attr('data-name'), rows=$(this).attr('data-rows');
-        layer.prompt({title:'删除 '+name+'（约 '+rows+' 条）。删除后无法恢复，请确认备份并输入完整表名',formType:0},function(value,index){
-            if(value!==name){layer.msg('输入的表名不一致',{icon:2});return;}
-            api('/access/archive/delete',{name:name,confirmation:value},function(result){layer.close(index);layer.msg(result.audit_recorded ? '归档表已删除' : '归档表已删除，但结果审计写入失败，请检查日志',{icon:result.audit_recorded ? 1 : 2});load();},'POST');
-        });
-    });
-    api('/user/me',{},function(identity){canDelete=identity.username==='admin' && (identity.roles || []).some(function(r){return r.name==='super_admin';});load();});
+    function confirmDelete(names, rows) {
+        var summary=names.length===1 ? esc(names[0])+'（约 '+esc(rows)+' 条）' : names.length+' 张历史归档表';
+        var list=names.length>1 ? '<div style="max-height:130px;overflow:auto;margin:10px 0;word-break:break-all">'+names.map(esc).join('<br>')+'</div>' : '';
+        var content='<div style="padding:16px"><p>即将永久删除 '+summary+'，无法恢复。请先确认已有数据库备份。</p>'+list+
+            '<label for="archive-confirm-input">输入 DELETE 确认</label><div style="display:flex;gap:8px;margin-top:8px">'+
+            '<input id="archive-confirm-input" class="layui-input" autocomplete="off" aria-label="输入 DELETE 确认">'+
+            '<button id="archive-fill-delete" type="button" class="pear-btn">一键填入 DELETE</button></div></div>';
+        var submitting=false;
+        layer.open({type:1,title:'确认删除归档',area:[Math.min(520,window.innerWidth-24)+'px','auto'],content:content,btn:['确认删除','取消'],yes:function(index, box){
+            if(submitting)return;
+            if(box.find('#archive-confirm-input').val()!=='DELETE'){layer.msg('请输入 DELETE',{icon:2});return;}
+            submitting=true;
+            var batch=names.length>1, endpoint=batch?'/access/archive/delete-batch':'/access/archive/delete';
+            var payload=batch?{names:names.join(','),confirmation:'DELETE'}:{name:names[0],confirmation:'DELETE'};
+            api(endpoint,payload,function(result){layer.close(index);load();
+                if(batch){var failed=result.failed || []; layer.msg('已删除 '+result.deleted.length+' 张，失败 '+failed.length+' 张'+(failed.length?'：'+failed.map(function(v){return v.name+' '+v.error;}).join('；'):''),{icon:failed.length?2:1,time:failed.length?6000:2500});}
+                else layer.msg(result.audit_recorded?'归档表已删除':'归档表已删除，但结果审计写入失败，请检查日志',{icon:result.audit_recorded?1:2});
+            },'POST');
+        }});
+    }
+    $(document).on('click','#archive-fill-delete',function(){$('#archive-confirm-input').val('DELETE').focus();});
+    $(document).on('change','.archive-select',updateSelection);
+    $('#archive-select-all').on('change',function(){$('.archive-select').prop('checked',this.checked);updateSelection();});
+    $(document).on('click','.archive-delete',function(){confirmDelete([$(this).attr('data-name')],$(this).attr('data-rows'));});
+    $('#archive-delete-selected').on('click',function(){var names=selectedNames();if(names.length)confirmDelete(names);});
+    api('/user/me',{},function(identity){canDelete=identity.username==='admin' && (identity.roles || []).some(function(r){return r.name==='super_admin';});$('#archive-delete-selected').prop('hidden',!canDelete);$('#archive-select-all').prop('disabled',!canDelete);load();});
 });
 </script>
 </body>

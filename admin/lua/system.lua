@@ -5,6 +5,7 @@ local cjson = require "cjson"
 local config = require "config"
 local file = require "file_utils"
 local user = require "user"
+local auth_store = require "auth_store"
 local request = require "request"
 local sql = require "sql"
 local constants = require "constants"
@@ -108,6 +109,8 @@ function _M.do_request()
         -- 查询配置信息
         local system = cjson_decode(cjson_encode(config.get_system_config()))
         if system then
+            if type(system.auth) ~= "table" then system.auth = {} end
+            system.auth.session_minutes = auth_store.session_minutes()
             -- 清空用户名和密码，避免返回给前端
             local redis = system.redis
             local mysql = system.mysql
@@ -142,6 +145,14 @@ function _M.do_request()
         end
     elseif uri == "/system/update" then
         local args, err = get_post_args()
+        if args and args.auth ~= nil then
+            local decoded, auth = pcall(cjson_decode, args.auth)
+            if not decoded or type(auth) ~= "table"
+                or (auth.session_minutes ~= nil and not auth_store.validate_session_minutes(auth.session_minutes)) then
+                args, err = nil, "Session duration must be a whole number from 1 to 1440 minutes"
+                response.code = 400
+            end
+        end
         if args then
             local json = read_file_to_string(SYSTEM_PATH)
             local system = cjson_decode(json)
@@ -183,7 +194,7 @@ function _M.do_request()
 
             reload = save_or_fail(response, write_string_to_file(SYSTEM_PATH, cjson_encode(system)))
         else
-            response.code = 500
+            if response.code == 200 then response.code = 500 end
             response.msg = err
         end
     elseif (uri == "/system/attacklog/archive/run" or uri == "/system/security/archive/run") and ngx.req.get_method() == "POST" then

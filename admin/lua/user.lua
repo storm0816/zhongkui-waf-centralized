@@ -32,7 +32,8 @@ local function cookie_flags(expires)
 end
 
 local function set_session_cookie(session_id)
-    ngx.header["Set-Cookie"] = COOKIE_NAME .. "=" .. session_id .. cookie_flags(ngx.cookie_time(ngx.time() + 1800))
+    ngx.header["Set-Cookie"] = COOKIE_NAME .. "=" .. session_id
+        .. cookie_flags(ngx.cookie_time(ngx.time() + auth_store.session_minutes() * 60))
 end
 
 local function clear_session_cookie()
@@ -56,7 +57,11 @@ function _M.get_current_user()
     if ngx.ctx.admin_identity then
         return ngx.ctx.admin_identity
     end
-    local identity = auth_store.get_session(current_session_id())
+    local session_id = current_session_id()
+    local identity, renewed = auth_store.get_session(session_id)
+    if identity and renewed then
+        set_session_cookie(session_id)
+    end
     ngx.ctx.admin_identity = identity
     return identity
 end

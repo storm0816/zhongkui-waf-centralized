@@ -193,9 +193,10 @@ local SQL_CREATE_TABLE_TRAFFIC_STATS = [[
 
         `update_time` datetime NULL,
         `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`)
+        PRIMARY KEY (`id`),
+        UNIQUE KEY `idx_unique_traffic_stats_request_date` (`ip_country_code`, `ip_province_en`, `ip_city_en`, `request_date`),
+        KEY `idx_traffic_stats_request_date` (`request_date`)
     ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-    CREATE UNIQUE INDEX idx_unique_traffic_stats_request_date ON traffic_stats (ip_country_code, ip_province_en, ip_city_en, request_date);
 ]]
 
 local SQL_INSERT_TRAFFIC_STATS = [[
@@ -214,14 +215,14 @@ local SQL_GET_30DAYS_WORLD_TRAFFIC_STATS = [[
     SELECT ip_country_code AS 'iso_code',ip_country_cn AS 'name_cn', ip_country_en AS 'name_en',
         SUM(request_times) AS request_times,SUM(attack_times) AS attack_times,SUM(block_times) AS block_times,
         SUM(block_times_attack) AS block_times_attack, SUM(block_times_captcha) AS block_times_captcha, SUM(block_times_cc) AS block_times_cc, SUM(captcha_pass_times) AS captcha_pass_times
-    FROM traffic_stats WHERE DATE(request_date) >= CURDATE() - INTERVAL 30 DAY GROUP BY ip_country_code, ip_country_cn, ip_country_en;
+    FROM traffic_stats WHERE request_date >= DATE_FORMAT(CURDATE() - INTERVAL 30 DAY, '%Y-%m-%d') GROUP BY ip_country_code, ip_country_cn, ip_country_en;
 ]]
 
 local SQL_GET_30DAYS_CHINA_TRAFFIC_STATS = [[
     SELECT ip_province_code AS 'iso_code',ip_province_cn AS 'name_cn', ip_province_en AS 'name_en',
         SUM(request_times) AS request_times,SUM(attack_times) AS attack_times,SUM(block_times) AS block_times,
         SUM(block_times_attack) AS block_times_attack, SUM(block_times_captcha) AS block_times_captcha, SUM(block_times_cc) AS block_times_cc, SUM(captcha_pass_times) AS captcha_pass_times
-    FROM traffic_stats WHERE ip_country_code='CN' AND DATE(request_date) >= CURDATE() - INTERVAL 30 DAY GROUP BY ip_province_code, ip_province_cn, ip_province_en;
+    FROM traffic_stats WHERE ip_country_code='CN' AND request_date >= DATE_FORMAT(CURDATE() - INTERVAL 30 DAY, '%Y-%m-%d') GROUP BY ip_province_code, ip_province_cn, ip_province_en;
 ]]
 
 
@@ -984,6 +985,10 @@ function _M.check_table(premature)
     -- 兼容老版本表结构：attack_log 可能没有 request_id 唯一索引，这里补齐一次。
     ensure_index("attack_log", "idx_unique_attack_log_request_id",
         "ALTER TABLE attack_log ADD UNIQUE INDEX idx_unique_attack_log_request_id (request_id)")
+    ensure_index("traffic_stats", "idx_traffic_stats_request_date",
+        "ALTER TABLE traffic_stats ADD INDEX idx_traffic_stats_request_date (request_date)")
+    ensure_index("traffic_stats", "idx_unique_traffic_stats_request_date",
+        "ALTER TABLE traffic_stats ADD UNIQUE INDEX idx_unique_traffic_stats_request_date (ip_country_code, ip_province_en, ip_city_en, request_date)")
     -- 兼容老版本表结构：attack_log 可能没有 node_ip 列，这里补齐一次。
     ensure_column("attack_log", "node_ip",
         "ALTER TABLE attack_log ADD COLUMN node_ip VARCHAR(39) NULL COMMENT '节点IP' AFTER ip")
@@ -1984,6 +1989,9 @@ function _M.get_request_traffic_by_hour()
 end
 
 function _M.write_sql_to_queue(key, sql)
+    if key == constants.KEY_IP_BLOCK_LOG and is_system_option_on('centralized') then
+        return require('attack_log_buffer').enqueue_payload(constants.KEY_REDIS_QUEUE_IP_BLOCK_LOG, sql)
+    end
     local dict_sql_queue = ngx.shared.dict_sql_queue
     dict_sql_queue:rpush(key, sql)
 end
@@ -2324,7 +2332,8 @@ function _M.record_sensitive_discovery(event)
     if is_system_option_on('centralized') then
         local payload, err = cjson.encode(event)
         if not payload then return nil, err end
-        return redis_cli.rpush(constants.KEY_REDIS_QUEUE_SENSITIVE_DISCOVERY, payload, 86400)
+        require('attack_log_buffer').enqueue_payload(constants.KEY_REDIS_QUEUE_SENSITIVE_DISCOVERY, payload)
+        return true
     end
 
     _M.write_sql_to_queue(constants.KEY_SENSITIVE_DISCOVERY, build_sensitive_discovery_sql_value(event))
@@ -2953,6 +2962,14 @@ function _M.archive_attack_log_once(force)
     local enabled, days, batch = get_attack_log_retention_config()
     if not force and not enabled then return {code=0, msg="attackLogRetention is off, skip", skipped=true} end
     return require("archive_batch").run("attack", days, batch)
+end
+
+function _M.archive_traffic_stats_auto(premature)
+    if premature or not is_system_option_on("mysql") then return end
+    local result = require("archive_batch").run("traffic", 30, 1000)
+    if result.code ~= 0 then
+        ngx.log(ngx.ERR, "traffic stats archive failed: ", result.error or result.msg or "unknown")
+    end
 end
 
 function _M.archive_sensitive_discovery_once(force)

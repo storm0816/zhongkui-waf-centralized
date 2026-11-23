@@ -5,7 +5,8 @@ local sources = {
     sensitive = {table_name="sensitive_discovery", time_column="last_seen", prefix="sensitive_discovery_archive_"},
     blocking = {table_name="ip_block_log", time_column="start_time", prefix="ip_block_log_archive_"},
     dingtalk = {table_name="waf_dingtalk_failure_log", time_column="occurred_at", prefix="dingtalk_notification_archive_"},
-    audit = {table_name="waf_admin_audit_log", time_column="created_at", prefix="waf_admin_audit_archive_"}
+    audit = {table_name="waf_admin_audit_log", time_column="created_at", prefix="waf_admin_audit_archive_"},
+    traffic = {table_name="traffic_stats", time_column="request_date", prefix="traffic_stats_archive_", date_only=true}
 }
 
 local _M = {}
@@ -20,6 +21,13 @@ local function parse_week(rows)
         return nil, "数据库归档周期不可用"
     end
     return start_date, end_date
+end
+
+local function cutoff_condition(source, days)
+    if source.date_only then
+        return "`" .. source.time_column .. "` < DATE_FORMAT(CURDATE() - INTERVAL " .. days .. " DAY, '%Y-%m-%d')"
+    end
+    return "`" .. source.time_column .. "` < NOW() - INTERVAL " .. days .. " DAY"
 end
 
 function _M.current_week() return parse_week(mysql.query(WEEK_SQL)) end
@@ -58,8 +66,9 @@ function _M.run(kind, days, batch)
         local start_date, end_date = _M.current_week_on_connection(db)
         if not start_date then error(end_date or "archive week unavailable") end
         local archive = source.prefix .. start_date .. "_" .. end_date
-        local pending = execute("SELECT CAST(id AS CHAR) AS id FROM `" .. source.table_name .. "` WHERE `" .. source.time_column
-            .. "` < NOW() - INTERVAL " .. days .. " DAY ORDER BY id ASC LIMIT 1")
+        local condition = cutoff_condition(source, days)
+        local pending = execute("SELECT CAST(id AS CHAR) AS id FROM `" .. source.table_name .. "` WHERE " .. condition
+            .. " ORDER BY id ASC LIMIT 1")
         if #pending == 0 then
             return {code=0, msg="no archive rows", inserted=0, deleted=0, archive_table=archive}
         end
@@ -74,8 +83,8 @@ function _M.run(kind, days, batch)
         if not found[source.table_name] or not found[archive] then error("archive table metadata unavailable") end
         execute("START TRANSACTION")
         active = true
-        local rows = execute("SELECT CAST(id AS CHAR) AS id FROM `" .. source.table_name .. "` WHERE `" .. source.time_column
-            .. "` < NOW() - INTERVAL " .. days .. " DAY ORDER BY id ASC LIMIT " .. batch .. " FOR UPDATE")
+        local rows = execute("SELECT CAST(id AS CHAR) AS id FROM `" .. source.table_name .. "` WHERE " .. condition
+            .. " ORDER BY id ASC LIMIT " .. batch .. " FOR UPDATE")
         if #rows == 0 then
             execute("COMMIT")
             active = false
