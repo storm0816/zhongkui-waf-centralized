@@ -1,0 +1,9 @@
+[Unit]
+Description=ZhongKui OpenResty release task worker
+After=network-online.target
+ConditionPathExists=/etc/zhongkui-openresty/node.conf
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /root/openresty-kit/openresty_release_worker.sh
+TimeoutStartSec=45min

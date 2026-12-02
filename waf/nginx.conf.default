@@ -32,7 +32,7 @@ http {
 
     #gzip  on;
 
-    include __ZHONGKUI_PATH__/admin/conf/waf.conf;
+    include __WAF_INCLUDE__;
 __ADMIN_INCLUDE__
     include __ZHONGKUI_PATH__/admin/conf/sites.conf;
 

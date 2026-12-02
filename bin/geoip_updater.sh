@@ -9,6 +9,8 @@ STATUS_FILE="$STATE_DIR/geoip-update-status.json"
 NGINX_BIN="/opt/openresty/nginx/sbin/nginx"
 
 [[ -s "$COMMAND_FILE" ]] || exit 0
+exec 8>/run/lock/zhongkui-runtime-execution.lock
+flock -n 8 || exit 0
 
 declare -A task=()
 while IFS='=' read -r key value; do

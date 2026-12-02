@@ -121,6 +121,7 @@ local function listNodes()
         local sql_data = string.format([[
             SELECT ip,
                    COALESCE(NULLIF(app_version, ''), 'unknown') AS app_version,
+                   COALESCE(NULLIF(openresty_version, ''), 'unknown') AS openresty_version,
                    COALESCE(NULLIF(rules_version, ''), 'unknown') AS rules_version,
                     COALESCE(NULLIF(whitelist_version, ''), 'unknown') AS whitelist_version,
                     COALESCE(NULLIF(blacklist_version, ''), 'unknown') AS blacklist_version,
@@ -174,6 +175,7 @@ local function listNodes()
     response.master_mmdb_checksum = master_mmdb.checksum or "unknown"
     response.master_mmdb_status = master_mmdb.status or "unknown"
     response.master_app_version = APP_VERSION
+    response.master_openresty_version = require("openresty_runtime_version").get()
     response.master_ip = master_ip
     return response
 end

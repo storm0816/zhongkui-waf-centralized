@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 
 ROLE=""
+HEALTH_URL=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_DIR="/opt/openresty/zhongkui-waf"
 NGINX_BIN="/opt/openresty/nginx/sbin/nginx"
@@ -14,7 +15,7 @@ MMDB_BACKUP=""
 
 usage() {
     cat <<'EOF'
-Usage: sudo ./upgrade.sh --role master|node
+Usage: sudo ./upgrade.sh --role master|node [--health-url URL]
 
 Upgrade an existing Zhongkui WAF instance without replacing its runtime
 configuration. The current project is backed up before code is switched.
@@ -25,6 +26,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --role) ROLE="${2:?--role requires master or node}"; shift 2 ;;
         --role=*) ROLE="${1#*=}"; shift ;;
+        --health-url) HEALTH_URL="${2:?--health-url requires URL}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
@@ -62,9 +64,65 @@ fi
 timestamp="$(date +%Y%m%d%H%M%S)"
 BACKUP_DIR="${TARGET_DIR}.upgrade.bak.${timestamp}"
 
+if [[ $ROLE == master && -z $HEALTH_URL ]]; then HEALTH_URL=http://127.0.0.1:1226/; fi
+if [[ -n $HEALTH_URL && ! $HEALTH_URL =~ ^https?:// ]]; then
+    echo "[upgrade] health URL must start with http:// or https://" >&2
+    exit 1
+fi
+exec 8>/run/lock/zhongkui-runtime-execution.lock
+flock -n 8 || { echo "[upgrade] another runtime update is running" >&2; exit 1; }
+
+worker_pids() {
+    [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+    ps --ppid "$1" -o pid=,args= | awk '$2=="nginx:" && $3=="worker" && $4=="process" {print $1}'
+}
+
+openresty_main_pid() {
+    local property
+    property=$(systemctl show openresty -p MainPID) || return 1
+    printf '%s\n' "${property#MainPID=}"
+}
+
+probe() {
+    [[ -n $HEALTH_URL ]] || return 0
+    local code
+    code=$(curl --noproxy '*' --proto '=http,https' --proto-redir '=http,https' -fsSL \
+        --max-time 8 --max-redirs 4 -o /dev/null -w '%{http_code}' "$HEALTH_URL") || return 1
+    [[ $code == 200 ]]
+}
+
+reload_and_verify() {
+    local master before worker attempt
+    master=$(openresty_main_pid) || return 1
+    [[ $master =~ ^[1-9][0-9]*$ ]] || return 1
+    before=$(worker_pids "$master") || return 1
+    [[ -n $before ]] || return 1
+    "$NGINX_BIN" -s reload || return 1
+    for attempt in {1..20}; do
+        worker=$(worker_pids "$master" | grep -Fxv -e "$before" | sed -n '1p' || true)
+        if [[ -n $worker ]]; then
+            sleep 1
+            if [[ $(openresty_main_pid) == "$master" ]] &&
+                worker_pids "$master" | grep -Fx -e "$worker" >/dev/null && probe; then
+                echo "[upgrade] verified new nginx worker $worker"
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+    echo "[upgrade] reload was not confirmed by worker and HTTP checks" >&2
+    return 1
+}
+
+systemctl is-active --quiet openresty &&
+    [[ -n $(worker_pids "$(openresty_main_pid)") ]] &&
+    probe || { echo "[upgrade] existing service failed baseline validation" >&2; exit 1; }
+
 rollback() {
     [ "$ROLLED_BACK" = "on" ] && return
     ROLLED_BACK="on"
+    trap - ERR
+    [[ -d $BACKUP_DIR ]] || return 1
     echo "[upgrade] validation failed, rolling back to $BACKUP_DIR" >&2
     if [ -d "$TARGET_DIR" ]; then
         mv "$TARGET_DIR" "${TARGET_DIR}.upgrade.failed.${timestamp}" || true
@@ -74,7 +132,12 @@ rollback() {
         mkdir -p "$(dirname "$MMDB_TARGET")"
         mv -f "$MMDB_BACKUP" "$MMDB_TARGET"
     fi
-    "$NGINX_BIN" -t && "$NGINX_BIN" -s reload || true
+    if "$NGINX_BIN" -t && reload_and_verify; then
+        echo "[upgrade] rollback verified" >&2
+    else
+        echo "[upgrade] rollback verification failed; keep traffic drained" >&2
+    fi
+    exit 1
 }
 trap rollback ERR
 
@@ -134,7 +197,7 @@ fi
 
 echo "[upgrade] validating nginx configuration"
 "$NGINX_BIN" -t
-"$NGINX_BIN" -s reload
+reload_and_verify
 trap - ERR
 
 if [ -n "$MMDB_BACKUP" ] && [ -f "$MMDB_BACKUP" ]; then

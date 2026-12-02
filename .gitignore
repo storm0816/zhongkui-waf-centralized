@@ -8,8 +8,18 @@
 
 # Release output and temporary build files
 /dist/
-/scripts/
+/scripts/*
+!/scripts/build_release.sh
+!/scripts/upgrade/
+/scripts/upgrade/*
+!/scripts/upgrade/upgrade_openresty_master_193.sh
+!/scripts/upgrade/upgrade_openresty_node.sh
+!/scripts/upgrade/openresty_release_worker.sh
+!/scripts/upgrade/enable_openresty_worker.sh
+!/scripts/upgrade/register_openresty_release.sh
+!/scripts/upgrade/openresty_one_command.sh
 /release/
+/design-demos/
 /.release-work/
 /.release-work-*/
 *.sha256

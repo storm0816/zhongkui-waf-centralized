@@ -186,6 +186,24 @@ local function update_deployment(action)
 end
 
 function _M.do_request()
+    local runtime_operation = ngx.var.uri:match("^/programrelease/openresty/([a-z]+)$")
+    if runtime_operation then
+        local method = ngx.req.get_method()
+        local response
+        if runtime_operation == "upload" and method == "POST" then
+            response = require("openresty_release_admin").request(runtime_operation, ngx.req.get_uri_args())
+        elseif ((runtime_operation == "list" or runtime_operation == "versions" or runtime_operation == "nodes") and method == "GET")
+            or ((runtime_operation == "create" or runtime_operation == "approve" or runtime_operation == "complete" or runtime_operation == "close")
+                and method == "POST") then
+            response = require("openresty_release_admin").request(runtime_operation,
+                method == "POST" and post_args() or ngx.req.get_uri_args())
+        else
+            response = {code=404,msg="invalid endpoint"}
+        end
+        ngx.header.content_type = "application/json; charset=utf-8"
+        ngx.say(cjson.encode(response))
+        return
+    end
     local ok, err = store.ensure_tables()
     local response
     if not ok then

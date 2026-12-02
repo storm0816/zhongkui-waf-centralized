@@ -545,6 +545,7 @@ local SQL_CREATE_TABLE_WAF_CLUSTER_NODE = [[
         id INT AUTO_INCREMENT PRIMARY KEY,
         ip VARCHAR(64) NOT NULL COMMENT '节点IP',
         app_version VARCHAR(32) COMMENT '程序版本',
+        openresty_version VARCHAR(32) NULL COMMENT '运行中的 OpenResty 版本',
         rules_version VARCHAR(32) COMMENT '规则版本',
         whitelist_version VARCHAR(32) COMMENT '白名单版本',
         blacklist_version VARCHAR(32) COMMENT '黑名单版本',
@@ -643,7 +644,7 @@ local SQL_CREATE_TABLE_WAF_CC_DOMAIN_POLICY = [[
 
 local SQL_INSERT_CLUSTER_NODE = [[
     INSERT INTO waf_cluster_node (
-        ip, app_version, rules_version, whitelist_version, blacklist_version,
+        ip, app_version, openresty_version, rules_version, whitelist_version, blacklist_version,
         mmdb_checksum, mmdb_status, mmdb_checked_at, domains_json,
         rules_sync_status, rules_sync_at,
         whitelist_sync_status, whitelist_sync_at,
@@ -653,9 +654,10 @@ local SQL_INSERT_CLUSTER_NODE = [[
         geoip_update_target, geoip_update_status, geoip_update_message, geoip_update_at,
         hostname, last_seen
     )
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     ON DUPLICATE KEY UPDATE
         app_version = VALUES(app_version),
+        openresty_version = VALUES(openresty_version),
         rules_version = VALUES(rules_version),
         whitelist_version = VALUES(whitelist_version),
         blacklist_version = VALUES(blacklist_version),
@@ -1085,6 +1087,8 @@ function _M.check_table(premature)
         "ALTER TABLE waf_cluster_node ADD COLUMN geoip_update_message VARCHAR(1024) NULL COMMENT 'GeoIP更新消息' AFTER geoip_update_status")
     ensure_column("waf_cluster_node", "geoip_update_at",
         "ALTER TABLE waf_cluster_node ADD COLUMN geoip_update_at DATETIME NULL COMMENT 'GeoIP更新时间' AFTER geoip_update_message")
+    ensure_column("waf_cluster_node", "openresty_version",
+        "ALTER TABLE waf_cluster_node ADD COLUMN openresty_version VARCHAR(32) NULL AFTER app_version")
     ensure_column("waf_rule_candidate", "publish_status",
         "ALTER TABLE waf_rule_candidate ADD COLUMN publish_status VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '发布状态' AFTER review_time")
     ensure_column("waf_rule_candidate", "publish_module",
@@ -2197,6 +2201,7 @@ function _M.report_node_info()
     local info = {
         ip = node_id,
         app_version = APP_VERSION,
+        openresty_version = require("openresty_runtime_version").get(),
         rules_version = rules_version,
         whitelist_version = whitelist_version,
         blacklist_version = blacklist_version,
@@ -2259,6 +2264,7 @@ function _M.write_cluster_nodes_to_mysql()
         local sql = format(SQL_INSERT_CLUSTER_NODE,
             quote_sql_str(node.ip),
             quote_sql_str(node.app_version or "unknown"),
+            quote_sql_str(node.openresty_version or "unknown"),
             quote_sql_str(rules_version),
             quote_sql_str(node.whitelist_version or "unknown"),
             quote_sql_str(node.blacklist_version or "unknown"),

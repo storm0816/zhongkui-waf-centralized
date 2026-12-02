@@ -7,7 +7,7 @@
   <style>
     .release-shell{padding:14px}.release-head{display:flex;justify-content:space-between;gap:16px;align-items:center}
     .release-head h2{font-size:18px;color:#101828}.release-head p{color:#667085;margin-top:5px}.head-actions{display:flex;gap:8px}
-    .summary-grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px;margin:12px 0}
+    .summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:12px 0}
     .summary-card{background:#fff;border:1px solid #eaecf0;border-radius:8px;padding:14px 16px}
     .summary-card .label{color:#667085;font-size:12px}.summary-card .value{font-size:21px;font-weight:600;color:#101828;margin-top:6px}
     .release-note{border-left:4px solid #2f88ff;background:#eff8ff;padding:11px 16px;margin:12px 0;color:#344054}
@@ -34,6 +34,7 @@
   </div></div>
   <div class="summary-grid">
     <div class="summary-card"><div class="label">Master 程序版本</div><div class="value" id="summary-master">-</div></div>
+    <div class="summary-card"><div class="label">Master OpenResty</div><div class="value" id="summary-openresty">-</div></div>
     <div class="summary-card"><div class="label">最新程序版本</div><div class="value" id="summary-program">-</div></div>
     <div class="summary-card"><div class="label">Master GeoIP</div><div class="value mono" id="summary-geoip">-</div></div>
     <div class="summary-card"><div class="label">在线 Node</div><div class="value" id="summary-online">-</div></div>
@@ -41,17 +42,32 @@
   <div class="release-note">程序版本与 GeoIP 数据独立发布。两类更新都不会覆盖 Node 的 system.json、证书、日志和运行规则。</div>
   <div class="layui-card"><div class="layui-card-body">
     <div class="layui-tab layui-tab-brief">
-      <ul class="layui-tab-title"><li class="layui-this">程序版本</li><li>程序发布记录</li><li>GeoIP 数据</li><li>GeoIP 发布记录</li></ul>
+      <ul class="layui-tab-title"><li class="layui-this">程序版本</li><li>程序发布记录</li><li>GeoIP 数据</li><li>GeoIP 发布记录</li><li id="runtime-tab">OpenResty 版本</li><li id="runtime-history-tab">OpenResty 发布记录</li></ul>
       <div class="layui-tab-content">
         <div class="layui-tab-item layui-show"><table id="program-table" lay-filter="program-table"></table></div>
         <div class="layui-tab-item"><div class="toolbar"><input class="layui-input task-keyword" data-kind="program" placeholder="查询版本、Node IP、发布人"><select class="layui-select task-status" data-kind="program" style="width:150px;height:38px"><option value="">全部状态</option><option value="releasing">发布中</option><option value="paused">已暂停</option><option value="complete">已完成</option><option value="failed">失败</option></select><button class="layui-btn layui-btn-primary task-search" data-kind="program">查询</button></div><table id="program-plan-table" lay-filter="program-plan-table"></table></div>
         <div class="layui-tab-item"><div class="geo-current">当前 Master MMDB：<span class="mono" id="geoip-current-detail">-</span></div><table id="geoip-table" lay-filter="geoip-table"></table></div>
         <div class="layui-tab-item"><div class="toolbar"><input class="layui-input task-keyword" data-kind="geoip" placeholder="查询版本、Node IP、发布人"><select class="layui-select task-status" data-kind="geoip" style="width:150px;height:38px"><option value="">全部状态</option><option value="releasing">发布中</option><option value="paused">已暂停</option><option value="complete">已完成</option><option value="failed">失败</option></select><button class="layui-btn layui-btn-primary task-search" data-kind="geoip">查询</button></div><table id="geoip-plan-table" lay-filter="geoip-plan-table"></table></div>
+      <div class="layui-tab-item" id="runtime-version-panel">
+        <div class="toolbar">
+          <button type="button" class="layui-btn layui-btn-primary" id="runtime-upload" disabled>上传源码包</button>
+          <button type="button" class="layui-btn layui-btn-primary" id="runtime-refresh">刷新</button>
+        </div>
+        <div id="runtime-version-note" role="status">正在检查发布权限…</div>
+        <div id="runtime-upload-result" role="status"></div>
+        <table id="runtime-versions-table" lay-filter="runtime-versions-table"></table>
+      </div>
+      <div class="layui-tab-item" id="runtime-panel">
+        <p>升级按顺序逐台切换；节点验活后自动完成。系统不会操作负载均衡。</p>
+        <div id="runtime-feedback" role="status">正在检查发布权限…</div>
+        <table id="runtime-table" lay-filter="runtime-table"></table>
+      </div>
       </div>
     </div>
   </div></div>
 </div>
 <script type="text/html" id="program-actions"><button class="layui-btn layui-btn-xs release-action" lay-event="deploy">发布</button></script>
+<script type="text/html" id="runtime-actions"><button type="button" class="layui-btn layui-btn-xs release-action" lay-event="deploy">发布</button></script>
 <script type="text/html" id="geoip-actions"><button class="layui-btn layui-btn-normal layui-btn-xs release-action" lay-event="deploy">发布</button></script>
 <script src="../component/layui/layui.js"></script>
 <script>
@@ -60,12 +76,14 @@ layui.use(['table','layer','jquery','element'],function(){
   var names={ready:'可发布',scheduled:'等待调度',waiting_canary:'等待灰度',queued:'等待领取',downloading:'下载中',validating:'校验中',switching:'切换中',success:'成功',failed:'失败',rolled_back:'已回滚',cancelled:'已跳过',idle:'空闲',releasing:'发布中',paused:'已暂停',complete:'已完成'};
   function esc(v){return String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
   function badge(v){v=v||'idle';return '<span class="status '+v+'">'+(names[v]||v)+'</span>';}
+  function rowsOf(res){return res&&Array.isArray(res.data)?res.data:[];}
   function onlineNodes(){return nodes.filter(function(n){return n.node_role!=='master'&&Number(n.is_online)===1;});}
-  function loadNodes(cb){$.getJSON('/clusternode/list',{page:1,limit:500},function(res){nodes=res.data||[];$('#summary-online').text(onlineNodes().length);if(cb)cb();});}
-  function loadPrograms(){$.getJSON('/programrelease/list',function(res){var rows=res.data||[];$('#summary-master').text(res.current_version||'-');$('#summary-program').text(rows.length?rows[0].version:'尚未创建');table.render({elem:'#program-table',data:rows,page:false,cols:[[
+  function runtimeVersion(value){return /^\d+\.\d+\.\d+\.\d+$/.test(value||'')?value:'未上报';}
+  function loadNodes(cb){$.getJSON('/clusternode/list',{page:1,limit:500},function(res){nodes=rowsOf(res);$('#summary-online').text(onlineNodes().length);$('#summary-openresty').text(runtimeVersion(res.master_openresty_version));if(cb)cb();});}
+  function loadPrograms(){$.getJSON('/programrelease/list',function(res){var rows=rowsOf(res);$('#summary-master').text(res.current_version||'-');$('#summary-program').text(rows.length?rows[0].version:'尚未创建');table.render({elem:'#program-table',data:rows,page:false,cols:[[
     {field:'version',title:'版本',width:110},{field:'status',title:'状态',width:100,templet:function(d){return badge(d.status);}},{field:'file_count',title:'文件数',width:90},{field:'total_bytes',title:'大小',width:110,templet:function(d){return Math.ceil((Number(d.total_bytes)||0)/1024)+' KB';}},{field:'manifest_checksum',title:'清单 SHA-256',minWidth:250,templet:function(d){return '<span class="mono">'+d.manifest_checksum+'</span>';}},{field:'notes',title:'说明',minWidth:160},{field:'created_by',title:'创建人',width:100},{field:'created_at',title:'创建时间',width:170},{title:'操作',width:90,align:'center',toolbar:canRelease?'#program-actions':null,templet:canRelease?undefined:function(){return '-';}}
   ]]});});}
-  function loadGeoip(){$.getJSON('/geoiprelease/list',function(res){var rows=res.data||[],current=res.current||{};$('#summary-geoip').text(current.checksum&&current.checksum!=='unknown'?current.checksum.slice(0,12):current.status||'-');$('#geoip-current-detail').text((current.file||'-')+' / '+(current.checksum||'unknown'));table.render({elem:'#geoip-table',data:rows,page:false,cols:[[
+  function loadGeoip(){$.getJSON('/geoiprelease/list',function(res){var rows=rowsOf(res),current=res.current||{};$('#summary-geoip').text(current.checksum&&current.checksum!=='unknown'?current.checksum.slice(0,12):current.status||'-');$('#geoip-current-detail').text((current.file||'-')+' / '+(current.checksum||'unknown'));table.render({elem:'#geoip-table',data:rows,page:false,cols:[[
     {field:'version',title:'数据版本',width:190},{field:'status',title:'状态',width:100,templet:function(d){return badge(d.status);}},{field:'file_size',title:'大小',width:120,templet:function(d){return Math.ceil((Number(d.file_size)||0)/1024/1024)+' MB';}},{field:'checksum',title:'MMDB SHA-256',minWidth:250,templet:function(d){return '<span class="mono">'+d.checksum+'</span>';}},{field:'build_time',title:'数据时间',width:170},{field:'notes',title:'说明',minWidth:150},{field:'created_by',title:'创建人',width:100},{field:'created_at',title:'创建时间',width:170},{title:'操作',width:90,align:'center',toolbar:canRelease?'#geoip-actions':null,templet:canRelease?undefined:function(){return '-';}}
   ]]});});}
   function effective(d,kind){var target=kind==='geoip'?d.geoip_update_target:d.program_update_target,nodeStatus=kind==='geoip'?d.geoip_update_status:d.program_update_status;return String(target||'')===String(d.release_version||'')?(nodeStatus||d.status||'idle'):(d.status||'idle');}
@@ -85,7 +103,7 @@ layui.use(['table','layer','jquery','element'],function(){
   function openPlanDetail(kind,plan){var content='<div class="plan-detail"><div id="plan-detail-summary">'+planDetailSummary(plan)+'</div><div id="plan-detail-alert">'+planDetailAlert(kind,plan)+'</div><div class="plan-meta">节点任务明细 <span id="plan-detail-refresh">'+(plan.state.key==='releasing'?'每 15 秒自动刷新':'已停止自动刷新：'+plan.state.text)+'</span></div><table id="plan-node-detail-table" lay-filter="plan-node-detail-table"></table></div>';layer.open({type:1,title:(kind==='geoip'?'GeoIP':'程序')+' 发布详情 · '+esc(plan.release_version),area:['92%','720px'],maxWidth:1180,content:content,success:function(layero,index){activePlanDetail={kind:kind,plan:plan,index:index,stopped:plan.state.key!=='releasing'};table.render({elem:'#plan-node-detail-table',data:plan.rows,page:false,cols:[[
     {field:'node_ip',title:'Node',width:150},{field:'hostname',title:'主机名',minWidth:150},{title:'批次',width:90,templet:function(d){return Number(d.is_canary)===1?'灰度':('第 '+(d.batch_no||1)+' 批');}},{title:kind==='geoip'?'当前 MMDB':'当前程序',minWidth:160,templet:function(d){return '<span class="mono">'+esc(kind==='geoip'?(d.mmdb_checksum||'unknown'):(d.app_version||'unknown'))+'</span>';}},{field:'last_seen',title:'最后心跳',width:170,templet:function(d){return esc(d.last_seen||'-');}},{title:'任务状态',width:110,templet:function(d){return badge(effective(d,kind));}},{title:'执行信息',minWidth:250,templet:function(d){return esc(taskMessage(d,kind));}},{field:'queued_at',title:'下发时间',width:170},{field:'finished_at',title:'完成时间',width:170},{title:'操作',width:145,templet:function(d){return taskActions(d,kind);}}
   ]]});},end:function(){activePlanDetail=null;}});}
-  function loadTasks(kind){$.getJSON(kind==='geoip'?'/geoiprelease/deployments':'/programrelease/deployments',function(res){if(kind==='geoip')geoipTasks=res.data||[];else programTasks=res.data||[];renderPlans(kind);refreshActivePlanDetail(kind);});}
+  function loadTasks(kind){$.getJSON(kind==='geoip'?'/geoiprelease/deployments':'/programrelease/deployments',function(res){if(kind==='geoip')geoipTasks=rowsOf(res);else programTasks=rowsOf(res);renderPlans(kind);refreshActivePlanDetail(kind);});}
   function releaseOptions(ips){var gray=$('#gray-release').prop('checked')&&ips.length>1,canary=$('#canary-node').val()||ips[0]||'';if(ips.indexOf(canary)<0)canary=ips[0]||'';return{gray_release:gray?'1':'0',canary_ip:canary,batch_size:Math.max(1,Math.min(50,Number($('#batch-size').val())||2)),batch_interval:Math.max(30,Math.min(3600,Number($('#batch-interval').val())||60))};}
   function deploy(kind,version,ips){if(!ips.length)return layer.msg('没有需要更新的在线 Node');var label=kind==='geoip'?'GeoIP 数据':'程序版本',options=releaseOptions(ips),summary=options.gray_release==='1'?('先灰度 '+options.canary_ip+'，通过后每批 '+options.batch_size+' 台，间隔 '+options.batch_interval+' 秒'):('每批 '+options.batch_size+' 台，间隔 '+options.batch_interval+' 秒');layer.confirm('确认将 '+label+' '+version+' 发布到 '+ips.length+' 个 Node？<br><span style="color:#667085">'+esc(summary)+'</span>',function(index){$.post(kind==='geoip'?'/geoiprelease/deploy':'/programrelease/deploy',$.extend({version:version,node_ips:ips.join(',')},options),function(res){layer.close(index);if(res.code===0){layer.closeAll('page');layer.msg(res.msg);loadTasks(kind);}else layer.alert(res.msg||'发布失败');},'json');});}
   function openNodes(kind,row){loadNodes(function(){var targets=onlineNodes().filter(function(n){return kind==='geoip'?n.mmdb_checksum!==row.checksum:n.app_version!==row.version;}),canaryOptions=targets.map(function(n){return '<option value="'+esc(n.ip)+'">'+esc(n.ip)+' / '+esc(n.hostname||'-')+'</option>';}).join('');var content='<div class="node-dialog"><div class="dialog-summary">目标版本：<b>'+esc(row.version)+'</b>，仅列出在线且版本不同的 Node。</div><table id="target-nodes"></table><div class="release-options"><div class="release-option"><label>灰度发布</label><div class="gray-toggle"><input type="checkbox" id="gray-release" checked><span>先验证 1 个 Node</span></div></div><div class="release-option"><label>灰度节点</label><select id="canary-node" class="layui-select">'+canaryOptions+'</select></div><div class="release-option"><label>批次大小（台）</label><input class="layui-input" type="number" id="batch-size" min="1" max="50" value="2"></div><div class="release-option"><label>批次间隔（秒）</label><input class="layui-input" type="number" id="batch-interval" min="30" max="3600" value="60"></div><div class="option-help">灰度失败时自动暂停；后续批次等待上一批结束，再按设置的间隔继续。</div></div><div style="text-align:right;margin-top:12px"><button class="layui-btn" id="deploy-selected">发布所选</button><button class="layui-btn layui-btn-warm" id="deploy-all">发布全部 '+targets.length+' 台</button></div></div>';layer.open({type:1,title:'选择发布 Node',area:['880px','680px'],content:content,success:function(){table.render({id:'target-nodes',elem:'#target-nodes',data:targets,page:false,cols:[[{type:'checkbox',width:48},{field:'ip',title:'Node IP',width:160},{field:'hostname',title:'主机名',minWidth:180},{title:kind==='geoip'?'当前 MMDB':'当前版本',minWidth:180,templet:function(d){return kind==='geoip'?(d.mmdb_checksum||'unknown'):(d.app_version||'unknown');}},{field:'last_seen',title:'最后上报',width:170}]]});$('#gray-release').on('change',function(){$('#canary-node').prop('disabled',!this.checked);});$('#deploy-selected').on('click',function(){deploy(kind,row.version,(table.checkStatus('target-nodes').data||[]).map(function(n){return n.ip;}));});$('#deploy-all').on('click',function(){deploy(kind,row.version,targets.map(function(n){return n.ip;}));});}});});}
@@ -95,8 +113,133 @@ layui.use(['table','layer','jquery','element'],function(){
   $('#create-program').on('click',function(){layer.prompt({title:'程序版本说明',formType:2},function(v,i){$.post('/programrelease/create',{notes:v},function(res){layer.close(i);res.code===0?(layer.msg(res.msg),loadPrograms()):layer.alert(res.msg||'创建失败');},'json');});});
   $('#create-geoip').on('click',function(){layer.prompt({title:'GeoIP 数据说明',formType:2},function(v,i){$.post('/geoiprelease/create',{notes:v},function(res){layer.close(i);res.code===0?(layer.msg(res.msg),loadGeoip()):layer.alert(res.msg||'创建失败');},'json');});});
   $('.task-search').on('click',function(){renderPlans($(this).data('kind'));});
-  $.getJSON('/user/me',function(res){var p=(res.data&&res.data.permissions)||[];canRelease=p.indexOf('release.manage')>=0;if(!canRelease)$('.release-action').hide();loadPrograms();loadGeoip();});
-  loadNodes();loadTasks('program');loadTasks('geoip');setInterval(function(){loadTasks('program');loadTasks('geoip');},15000);
+  var runtimeBase='/programrelease/openresty/', runtimeNames={queued:'等待准备',preparing:'准备中',ready:'待摘流',approved:'等待切换',switching:'切换中',verify:'待恢复流量',success:'已完成',failed:'失败，暂停',rolled_back:'已回滚，暂停',unknown:'结果待核实'};
+  function runtimeVersions(){
+    if(!canRelease)return;
+    $.getJSON(runtimeBase+'versions',function(res){
+      var versions=res.code===0?rowsOf(res):[];
+      $('#runtime-version-note').text(res.code!==0?'读取版本失败，请刷新重试。':
+        (versions.length?'':'暂无可发布版本。上传官方源码包和签名，验签登记后才会显示。'));
+      table.render({elem:'#runtime-versions-table',data:versions,page:false,cols:[[
+        {title:'版本',width:140,templet:function(d){return esc(d.version);}},
+        {title:'状态',width:100,templet:function(){return badge('ready');}},
+        {title:'大小',width:110,templet:function(d){return Math.ceil((Number(d.size)||0)/1024)+' KB';}},
+        {title:'源码 SHA-256',minWidth:270,templet:function(d){return '<span class="mono">'+esc(d.checksum||'-')+'</span>';}},
+        {title:'操作',width:90,align:'center',toolbar:'#runtime-actions'}
+      ]]});
+    }).fail(function(){$('#runtime-version-note').text('读取版本失败，请刷新重试。');});
+  }
+  function runtimeLoad(){
+    if(!canRelease||!$('#runtime-panel').is(':visible'))return;
+    $.getJSON(runtimeBase+'list',function(res){
+      if(res.code!==0){$('#runtime-feedback').text(res.msg||'读取失败');return;}
+      $('#runtime-feedback').text(rowsOf(res).length?'':'暂无升级任务');
+      table.render({elem:'#runtime-table',data:rowsOf(res),page:true,cols:[[
+        {title:'发布编号',minWidth:130,templet:function(d){return esc(d.plan_id.slice(0,8));}},
+        {field:'sequence_no',title:'顺序',width:75},
+        {field:'node_ip',title:'Node IP',minWidth:140,templet:function(d){return esc(d.node_ip);}},
+        {field:'target_version',title:'目标版本',width:105},
+        {title:'状态',minWidth:145,templet:function(d){
+          var name=Number(d.auto_mode)===1&&d.status==='ready'?'已准备，等待自动切换':(runtimeNames[d.status]||d.status);
+          return esc(name+(d.closed_at?' · 计划已结束':''));
+        }},
+        {field:'updated_at',title:'最近更新',width:165},
+        {title:'操作',minWidth:185,templet:function(d){
+          if(d.closed_at)return '-';
+          var close='<button type="button" class="layui-btn layui-btn-primary layui-btn-xs" lay-event="close">结束计划</button>';
+          if(d.status==='queued'||d.status==='unknown'||d.status==='failed'||d.status==='rolled_back')return close;
+          if(d.status==='ready'||d.status==='verify')return close;
+          return '-';
+        }}
+      ]]});
+    }).fail(function(){$('#runtime-feedback').text('读取失败，请刷新重试');});
+  }
+  function runtimePost(action,data){
+    $.post(runtimeBase+action,data,function(res){
+      if(res.code===0){layer.msg('操作成功');runtimeLoad();}
+      else layer.alert(esc(res.msg||'操作失败'));
+    },'json').fail(function(){layer.msg('请求失败，请刷新确认任务状态');});
+  }
+  table.on('tool(runtime-versions-table)',function(o){
+    var version=o.data.version;
+    if(o.event!=='deploy'||!canRelease||!version)return;
+    $.getJSON(runtimeBase+'nodes',{version:version},function(res){
+      if(res.code!==0)return layer.alert(esc(res.msg||'读取节点预检失败'));
+      var targets=rowsOf(res), eligible=targets.filter(function(n){return n.eligible===true;});
+      if(!targets.length)return layer.msg('没有在线 Node');
+      targets.forEach(function(n){n.LAY_DISABLED=n.eligible!==true;});
+      var content='<div class="node-dialog"><div class="dialog-summary">目标版本：<b>'+esc(version)+'</b>，可升级 '+eligible.length+' / '+targets.length+' 台。准备新版不会停服务。</div><table id="runtime-targets"></table>'
+        +'<div class="toolbar"><label for="runtime-canary">灰度节点</label><select id="runtime-canary" class="layui-select"><option value="">默认第一台所选节点</option></select>'
+        +'<button type="button" class="layui-btn" id="runtime-selected">升级所选</button><button type="button" class="layui-btn layui-btn-warm" id="runtime-all">升级全部可升级节点</button></div></div>';
+      layer.open({type:1,title:'选择发布 Node',area:['min(880px, 96vw)','min(640px, 90vh)'],content:content,success:function(_,index){
+        eligible.forEach(function(n){$('#runtime-canary').append($('<option>').val(n.ip).text(n.ip+' / '+(n.hostname||'-')));});
+        $('#runtime-selected,#runtime-all,#runtime-canary').prop('disabled',!eligible.length);
+        table.render({id:'runtime-targets',elem:'#runtime-targets',data:targets,page:false,cols:[[
+          {type:'checkbox',width:48},{title:'Node IP',width:150,templet:function(n){return esc(n.ip);}},
+          {title:'主机名',minWidth:140,templet:function(n){return esc(n.hostname);}},
+          {title:'WAF 版本',width:105,templet:function(n){return esc(n.app_version);}},
+          {title:'当前 OpenResty',width:145,templet:function(n){return runtimeVersion(n.openresty_version);}},
+          {title:'升级资格',minWidth:200,templet:function(n){return esc(n.reason||'未检查');}},
+          {title:'最后上报',width:165,templet:function(n){return esc(n.last_seen);}}
+        ]]});
+        function submit(rows){
+          rows=rows.filter(function(n){return n.eligible===true;});
+          if(!rows.length)return layer.msg('请选择可升级的 Node');
+          var ips=rows.map(function(n){return n.ip;}), canary=$('#runtime-canary').val();
+          if(canary&&ips.indexOf(canary)<0)return layer.msg('灰度节点必须在本次所选范围内');
+          if(canary)ips=[canary].concat(ips.filter(function(ip){return ip!==canary;}));
+          layer.confirm('升级 '+ips.length+' 台 Node，第一台为 '+esc(ips[0])+'。准备完成后将自动逐台切换，切换会短暂中断。不操作负载均衡；请先确认节点处于允许切换的维护窗口。确定继续？',function(confirmIndex){
+            layer.close(confirmIndex);layer.close(index);runtimePost('create',{node_ips:ips.join(','),version:version,confirm_automatic:'1'});
+          });
+        }
+        $('#runtime-selected').on('click',function(){submit(table.checkStatus('runtime-targets').data||[]);});
+        $('#runtime-all').on('click',function(){submit(eligible);});
+      }});
+    }).fail(function(){layer.msg('读取节点预检失败，请重试');});
+  });
+  $('#runtime-upload').on('click',function(){
+    if(!canRelease)return;
+    layer.open({type:1,title:'上传 OpenResty 官方源码包',area:['520px','auto'],content:
+      '<form class="node-dialog" id="runtime-upload-form"><p><label for="runtime-upload-version">四段版本号</label><input class="layui-input" id="runtime-upload-version" required placeholder="例如 1.31.9.1"></p>'
+      +'<p><label for="runtime-source">官方源码包（.tar.gz，最多 50 MiB）</label><br><input type="file" accept=".gz" id="runtime-source" required></p>'
+      +'<p><label for="runtime-signature">官方签名（.asc，最多 64 KiB）</label><br><input type="file" accept=".asc" id="runtime-signature" required></p>'
+      +'<p id="runtime-upload-status" role="status">上传后等待运维验签登记，不会自动发布。</p><button class="layui-btn" type="submit">上传</button></form>',
+      success:function(_,index){
+        $('#runtime-upload-form').on('submit',function(e){
+          e.preventDefault();
+          var version=$('#runtime-upload-version').val().trim(), source=$('#runtime-source')[0].files[0],
+              sig=$('#runtime-signature')[0].files[0], feedback=$('#runtime-upload-status'), button=$(this).find('button');
+          if(!/^\d+\.\d+\.\d+\.\d+$/.test(version)||version.length>32||!source||!sig||!source.size||!sig.size
+            ||source.size>50*1024*1024||sig.size>64*1024)return feedback.text('请检查版本号及文件大小。');
+          button.prop('disabled',true);feedback.text('正在上传，请勿关闭窗口。');
+          $.ajax({url:runtimeBase+'upload?version='+encodeURIComponent(version)+'&archive_size='+source.size,
+            type:'POST',data:new Blob([source,sig]),contentType:'application/octet-stream',processData:false,dataType:'json'})
+          .done(function(res){
+            if(res.code===0){
+              $('#runtime-upload-result').text('已暂存，待验签登记。上传编号：'+res.upload_id+'，版本：'+res.version);
+              layer.close(index);
+              layer.msg('上传成功');
+            }else{
+              feedback.text(res.msg||'上传失败');
+              button.prop('disabled',false);
+            }
+          }).fail(function(){feedback.text('上传失败，请检查登录状态、文件大小或服务器配置。');button.prop('disabled',false);});
+        });
+      }});
+  });
+  $('#runtime-refresh').on('click',runtimeVersions);
+  $('#runtime-tab').on('click',function(){setTimeout(runtimeVersions,0);});
+  $('#runtime-history-tab').on('click',function(){setTimeout(runtimeLoad,0);});
+  table.on('tool(runtime-table)',function(o){
+    if(o.event==='close'){
+      layer.confirm('结束后不会继续下发，也不会自动回滚。请先在节点确认没有升级在运行，并核对实际版本和业务状态。确定结束？',function(i){
+        layer.close(i);runtimePost('close',{plan_id:o.data.plan_id,confirm:'1'});
+      });
+      return;
+    }
+  });
+  $.getJSON('/user/me',function(res){var p=res.data&&res.data.permissions;canRelease=Array.isArray(p)&&p.indexOf('release.manage')>=0;$('#runtime-upload').prop('disabled',!canRelease);if(!canRelease){$('.release-action').hide();$('#runtime-feedback,#runtime-version-note').text('当前账号没有发布权限。');}else{runtimeVersions();runtimeLoad();}loadPrograms();loadGeoip();}).fail(function(){$('#runtime-feedback,#runtime-version-note').text('无法读取登录权限，请重新登录。');});
+  loadNodes();loadTasks('program');loadTasks('geoip');setInterval(function(){loadTasks('program');loadTasks('geoip');runtimeLoad();},15000);
 });
 </script>
 </body>

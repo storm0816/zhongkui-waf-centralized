@@ -5,6 +5,17 @@
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0">
 		<title>IP黑白名单</title>
 		<link href="../../component/pear/css/pear.css" rel="stylesheet">
+		<style>
+			.ip-list-layout{display:flex;align-items:flex-start;gap:16px;margin-top:12px}
+			.ip-list-groups{flex:0 0 184px;max-height:420px;overflow:auto;border:1px solid #e6e6e6}
+			.ip-list-groups button{display:block;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;border:0;background:#fafafa;padding:8px 10px;cursor:pointer;color:#333}
+			.ip-list-groups button[aria-pressed="true"]{background:#e9f3fc;color:#165a99;font-weight:bold}
+			.ip-list-main{flex:1;min-width:0;overflow:auto}
+			.ip-list-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+			.ip-list-tools .layui-input{width:280px;max-width:100%}
+			#id-iplist-preview td{white-space:normal;overflow-wrap:anywhere}
+			@media(max-width:720px){.ip-list-layout{display:block}.ip-list-groups{max-height:140px;margin-bottom:8px}}
+		</style>
 	</head>
 	<body class="pear-container">
 		<div class="layui-tab layui-tab-brief" lay-filter="filter-ip-scope-tab">
@@ -13,28 +24,46 @@
 				<li lay-id="domain">子域名黑白名单</li>
 			</ul>
 		</div>
+		<div class="layui-tab layui-tab-brief" lay-filter="filter-ip-kind-tab">
+			<ul class="layui-tab-title">
+				<li class="layui-this" lay-id="whitelist">白名单</li>
+				<li lay-id="blacklist">黑名单</li>
+				<li lay-id="region">地域黑名单</li>
+			</ul>
+		</div>
 		<div class="layui-row layui-col-space10" id="id-global-ip-card">
 			<div class="layui-col-md12">
 				<div class="layui-card">
 					<div class="layui-card-header">IP黑白名单</div>
 					<div class="layui-card-body">
 						<div class="layui-row layui-form" lay-filter="filter-ip">
-							<div class="layui-col-md2">
+							<div class="layui-col-md2" id="id-whiteip-control">
 								<label class="layui-form-label" style="width: auto; padding-left: 0px;">白名单</label>
 								<div class="layui-input-block" style="margin-left: 0px;">
 									<input type="checkbox" name="whiteIP" lay-skin="switch" id="id-whiteip-state" module-id="whiteIP" lay-filter="filter-ip-module-state" title="ON|OFF" />
 								</div>
 							</div>
-							<div class="layui-col-md2">
+							<div class="layui-col-md2" id="id-blackip-control" style="display:none;">
 								<label class="layui-form-label">黑名单</label>
 								<div class="layui-input-block">
 									<input type="checkbox" name="blackIP" lay-skin="switch" id="id-blackip-state" module-id="blackIP" lay-filter="filter-ip-module-state" title="ON|OFF" />
 								</div>
 							</div>
 						</div>
-						<div class="layui-row layui-col-space10" id="id-div-iplist">
-							<div class="layui-col-md12">
-								<table id="id-table-iplist" lay-filter="filter-table-iplist"></table>
+						<div class="ip-list-tools">
+							<input class="layui-input" type="search" id="id-iplist-search" aria-label="搜索名单" placeholder="搜索 IP、网段或备注">
+							<button type="button" class="pear-btn" id="id-iplist-reset">清空</button>
+							<button type="button" class="pear-btn pear-btn-primary" id="id-iplist-edit">编辑白名单</button>
+						</div>
+						<div class="ip-list-layout">
+							<div id="id-global-groups" class="ip-list-groups" aria-label="全局名单分组"></div>
+							<div class="ip-list-main">
+								<div id="id-iplist-status" role="status"></div>
+								<table class="layui-table" id="id-iplist-preview">
+									<thead><tr><th id="id-iplist-value-title">IP / 网段</th><th id="id-iplist-comment-title">备注</th><th>操作</th></tr></thead>
+									<tbody></tbody>
+								</table>
+								<div id="id-iplist-page"></div>
 							</div>
 						</div>
 					</div>
@@ -49,16 +78,18 @@
 						<div class="layui-text" style="margin-bottom:12px;color:#666;">按精确域名独立维护，不需要配置端口、SSL 或源站。子规则追加到全局规则，不覆盖全局名单；地域子黑名单依赖各 Node 已发布且校验一致的 GeoIP 数据。</div>
 						<div class="layui-form layui-row layui-col-space10" lay-filter="filter-domain-search" style="margin-bottom:10px;">
 							<div class="layui-col-md3"><input class="layui-input" id="id-domain-keyword" placeholder="查询精确域名"></div>
-							<div class="layui-col-md2"><select id="id-domain-type"><option value="">全部类型</option><option value="whitelist">子白名单</option><option value="blacklist">子黑名单</option><option value="region">地域子黑名单</option></select></div>
 							<div class="layui-col-md2"><select id="id-domain-state"><option value="">全部状态</option><option value="on">启用</option><option value="off">停用</option></select></div>
 							<div class="layui-col-md5"><button type="button" class="pear-btn pear-btn-primary" id="id-domain-search">查询</button> <button type="button" class="pear-btn" id="id-domain-reset">重置</button> <button type="button" class="pear-btn pear-btn-primary" id="id-domain-add">+ 新增子规则</button></div>
 						</div>
-						<table id="id-table-domain-policy" lay-filter="filter-table-domain-policy"></table>
+						<div class="ip-list-layout">
+							<div id="id-domain-groups" class="ip-list-groups" aria-label="子域名名单分组"></div>
+							<div class="ip-list-main"><table id="id-table-domain-policy" lay-filter="filter-table-domain-policy"></table></div>
+						</div>
 					</div>
 				</div>
 			</div>
 		</div>
-		<div class="layui-row layui-col-space10 layui-form" id="id-global-geoip-card" lay-filter="filter-form-geoip">
+		<div class="layui-row layui-col-space10 layui-form" id="id-global-geoip-card" lay-filter="filter-form-geoip" style="display:none;">
 			<div class="layui-col-md12">
 				<div class="layui-card">
 					<div class="layui-card-header" id="id-geoip-title">地域级IP黑名单</div>
@@ -105,13 +136,8 @@
 			<div class="layui-form-item"><div class="layui-input-block"><button class="pear-btn pear-btn-primary" lay-submit lay-filter="filter-domain-policy-save">保存并发布</button> <button type="button" class="pear-btn" lay-on="cancel">取消</button></div></div>
 		</form>
 
-		<script type="text/html" id="iplist_bar">
-			<button class="pear-btn pear-btn-primary pear-btn-xs" lay-event="edit"><i class="layui-icon layui-icon-edit"></i></button>
-		</script>
-		<script type="text/html" id="iplist_state">
-			<input type="checkbox" name="state" value="{{= d.id }}" lay-skin="switch" lay-filter="iplist_switch_status" title="ON|OFF" {{= d.state == "on" ? "checked" : "" }} />
-		</script>
 		<script type="text/html" id="domain_policy_bar">
+			<button class="pear-btn pear-btn-xs" lay-event="copy">复制</button>
 			<button class="pear-btn pear-btn-primary pear-btn-xs" lay-event="edit">编辑</button>
 			<button class="pear-btn pear-btn-danger pear-btn-xs" lay-event="remove">删除</button>
 		</script>
@@ -121,7 +147,7 @@
 		<script src="../../js/validator.js"></script>
 		
 		<script>
-			layui.use(['form','table','util','jquery','popup','element'], function() {
+			layui.use(['form','table','util','jquery','popup','element','laypage'], function() {
 				var table = layui.table;
 				var form = layui.form;
 				var util = layui.util;
@@ -131,7 +157,109 @@
 				var layer = layui.layer;
 
 				var currentTabId;
-				var disallowArray;
+				var scope = 'global', kind = 'whitelist';
+				var globalGroup = null, domainGroup = null, rows = [], revision = 0;
+				var countryNames = Object.create(null), blockedCountries = [];
+				var kindNames = {whitelist:'白名单', blacklist:'黑名单', region:'地域黑名单'};
+
+				function groupName(key) {
+					return kind === 'region' ? (countryNames[key] || key) : (key || '未备注');
+				}
+
+				function copyValue(value) {
+					var $input = $('<textarea readonly>').val(value).appendTo('body');
+					var copied = false;
+					$input[0].select();
+					try { copied = document.execCommand('copy'); } catch (_) {}
+					$input.remove();
+					if (copied) popup.success('已复制'); else popup.failure('请选中条目后手动复制');
+				}
+
+				function showGroups(target, counts, selected, choose) {
+					var $target = $(target).empty(), keys = Object.keys(counts), total = 0;
+					keys.forEach(function(key) { total += counts[key]; });
+					keys.sort(function(a, b) { return groupName(a).localeCompare(groupName(b)); });
+					[null].concat(keys).forEach(function(key) {
+						$('<button type="button">').attr('aria-pressed', String(key === selected))
+							.text((key === null ? '全部条目' : groupName(key)) + '（' + (key === null ? total : counts[key]) + '）')
+							.on('click', function() { choose(key); }).appendTo($target);
+					});
+				}
+
+				function renderGlobal() {
+					var keyword = $.trim($('#id-iplist-search').val()).toLowerCase();
+					var counts = Object.create(null);
+					rows.forEach(function(row) { counts[row.group] = (counts[row.group] || 0) + 1; });
+					showGroups('#id-global-groups', counts, globalGroup, function(key) { globalGroup = key; renderGlobal(); });
+					var filtered = rows.filter(function(row) {
+						return (globalGroup === null || row.group === globalGroup)
+							&& (row.value + ' ' + row.comment).toLowerCase().indexOf(keyword) !== -1;
+					});
+					$('#id-iplist-status').text(filtered.length ? '共 ' + filtered.length + ' 条' : (rows.length ? '没有匹配的条目' : '暂无条目'));
+					$('#id-iplist-page').empty();
+					function renderPage(page, limit) {
+						var $body = $('#id-iplist-preview tbody').empty();
+						filtered.slice((page - 1) * limit, page * limit).forEach(function(row) {
+							var $tr = $('<tr>').appendTo($body);
+							$('<td>').append($('<code>').text(row.value)).appendTo($tr);
+							$('<td>').text(row.comment || '—').appendTo($tr);
+							$('<td>').append($('<button type="button" class="pear-btn pear-btn-xs">复制</button>').on('click', function() {
+								copyValue(row.value);
+							})).appendTo($tr);
+						});
+					}
+					if (!filtered.length) renderPage(1, 20);
+					else layui.laypage.render({elem:'id-iplist-page',count:filtered.length,limit:20,
+						layout:['prev','page','next','count'],jump:function(obj) { renderPage(obj.curr, obj.limit); }});
+				}
+
+				function renderRegions() {
+					if (scope !== 'global' || kind !== 'region') return;
+					rows = blockedCountries.map(function(code) {
+						return {value:code, comment:countryNames[code] || code, group:code};
+					});
+					renderGlobal();
+				}
+
+				function showGlobalError() {
+					$('#id-iplist-status').empty().append(document.createTextNode('名单读取失败。 '))
+						.append($('<button type="button" class="pear-btn pear-btn-xs">重试</button>').on('click', loadGlobal));
+				}
+
+				function loadGlobal() {
+					var requested = ++revision;
+					rows = [];
+					$('#id-global-groups, #id-iplist-preview tbody, #id-iplist-page').empty();
+					$('#id-iplist-status').text('正在读取名单…');
+					if (kind === 'region') { getSiteConfig(); return; }
+					$.get('/ip/filter/rule/get', {id:kind === 'whitelist' ? 1 : 2}, function(res) {
+						if (requested !== revision) return;
+						if (!res || res.code != 200 || !res.data) { showGlobalError(); return; }
+						$.each((res.data.content || '').split(/\r?\n/), function(_, line) {
+							var match = $.trim(line).match(/^(\S+)(?:\s+(.+))?$/);
+							if (match) {
+								var comment = $.trim(match[2] || '');
+								rows.push({value:match[1], comment:comment, group:comment});
+							}
+						});
+						renderGlobal();
+					}, 'json').fail(function() { if (requested === revision) showGlobalError(); });
+				}
+
+				function switchList() {
+					var isDomain = scope === 'domain', region = kind === 'region';
+					globalGroup = domainGroup = null;
+					$('#id-iplist-search').val('').attr('placeholder', region ? '搜索国家、地区或代码' : '搜索 IP、网段或备注');
+					$('#id-global-ip-card').toggle(!isDomain);
+					$('#id-global-geoip-card').hide();
+					$('#id-domain-policy-card').toggle(isDomain);
+					$('#id-whiteip-control').toggle(kind === 'whitelist');
+					$('#id-blackip-control').toggle(kind === 'blacklist');
+					$('#id-iplist-edit').text('编辑' + kindNames[kind]);
+					$('#id-iplist-value-title').text(region ? '地区代码' : 'IP / 网段');
+					$('#id-iplist-comment-title').text(region ? '国家 / 地区' : '备注');
+					if (isDomain) { revision++; reloadDomainPolicies(); } else loadGlobal();
+				}
 
 				function escapeHtml(value) {
 					return String(value || '')
@@ -193,8 +321,11 @@
 				}
 
 				function reloadDomainPolicies() {
+					var where = {domain: $.trim($('#id-domain-keyword').val() || ''), type:kind, state:$('#id-domain-state').val(), groups:'1'};
+					where.group_active = domainGroup === null ? '0' : '1';
+					where.group = domainGroup === null ? '' : domainGroup;
 					table.reload('id-table-domain-policy', {
-						where: {domain: $.trim($('#id-domain-keyword').val() || ''), type: $('#id-domain-type').val(), state: $('#id-domain-state').val()},
+						where: where,
 						page: {curr: 1}
 					});
 				}
@@ -233,13 +364,14 @@
 				function getSiteConfig() {
 					$.get('/ip/filter/config/get', {siteId : 0}, function(res) {
 						if (res && res.data) {
-							config = JSON.parse(res.data);
+							var config = JSON.parse(res.data);
 
 							$('#id-whiteip-state').prop('checked', config.whiteIP.state == 'on' ? true : false);
 							$('#id-blackip-state').prop('checked', config.blackIP.state == 'on' ? true : false);
 
 							$(":checkbox[name='geoip_disallow_country']").prop('checked', false);
 							var disallowCountrys = config.disallowCountrys;
+							blockedCountries = Array.isArray(disallowCountrys) ? disallowCountrys : [];
 							if (Array.isArray(disallowCountrys)) {
 								$.each(disallowCountrys, function(idx, val) {
 									$(":checkbox[name='geoip_disallow_country'][value='" + val + "']").prop('checked', true);
@@ -248,8 +380,13 @@
 
 							form.render('checkbox', 'filter-form-geoip');
 							form.render(null, 'filter-ip');
+							renderRegions();
+						} else if (scope === 'global' && kind === 'region') {
+							showGlobalError();
 						}
-					}, "json");
+					}, "json").fail(function() {
+						if (scope === 'global' && kind === 'region') showGlobalError();
+					});
 				}
 
 				function initCountries() {
@@ -265,6 +402,7 @@
 									items += '<div class="layui-tab-item" id="item' + key + '">';
 
 									$.each(value, function(idx, v) {
+										countryNames[v.iso_code] = v.name_cn;
 										if (idx == 0) {
 											items += '<div class="layui-row layui-col-space10">';
 										} else if (idx % 4 == 0) {
@@ -293,6 +431,7 @@
 								html += '</div></div>';
 
 								$('#id-tab-geoip').html(html);
+								getSiteConfig();
 								form.render('checkbox', 'filter-form-geoip');
 								form.render('select', 'filter-form-domain-policy');
 
@@ -335,6 +474,10 @@
 									$.post('/ip/filter/rule/geo/update', param, function(data) {
 										if (data && data.code == 200) {
 											popup.success("已保存");
+											blockedCountries = arr;
+											globalGroup = null;
+											renderRegions();
+											$('#id-global-geoip-card').hide();
 											return true;
 										} else {
 											popup.failure(data.msg);
@@ -352,13 +495,9 @@
 					initCountries();
 					getSiteConfig();
 					element.render('tab', 'filter-ip-scope-tab');
-					element.on('tab(filter-ip-scope-tab)', function() {
-						var scope = $(this).attr('lay-id');
-						var isDomain = scope === 'domain';
-						$('#id-global-ip-card, #id-global-geoip-card').toggle(!isDomain);
-						$('#id-domain-policy-card').toggle(isDomain);
-						if (isDomain) reloadDomainPolicies();
-					});
+					element.on('tab(filter-ip-scope-tab)', function() { scope = $(this).attr('lay-id'); switchList(); });
+					element.on('tab(filter-ip-kind-tab)', function() { kind = $(this).attr('lay-id'); switchList(); });
+					switchList();
 
 					// 阻止回车触发表单提交
 					$('input').on('keydown', function (e) {
@@ -369,37 +508,31 @@
 					});
 				});
 
-					table.render({
-					elem: '#id-table-iplist',
-					url: '/ip/filter/rule/list',
-					cols: [[ //标题栏
-						{title: '类型', templet: function(d) {
-							return d.id == 1 ? '白名单' : '黑名单';
-						}, width: 100},
-						{field: 'content', title: '内容'},
-						{fixed: 'right', title:'操作', width: 110, minWidth: 110, toolbar: '#iplist_bar'}
-					]],
-					skin: 'line'
-				});
-
 				table.render({
 					id: 'id-table-domain-policy',
 					elem: '#id-table-domain-policy',
 					url: '/ip/filter/domain/list',
-					where: {},
+					where: {type:'whitelist', groups:'1'},
 					page: true,
 					limit: 20,
+					done: function(res) {
+						showGroups('#id-domain-groups', res.groups || {}, domainGroup, function(key) {
+							domainGroup = key;
+							reloadDomainPolicies();
+						});
+					},
 					cols: [[
 						{field:'domain',title:'精确域名',minWidth:190},
 						{field:'type',title:'类型',width:130,templet:function(d){return {whitelist:'子白名单',blacklist:'子黑名单',region:'地域子黑名单'}[d.type] || d.type;}},
-						{field:'value',title:'IP / 网段 / 地区',minWidth:180},
+						{field:'value',title:'IP / 网段 / 地区',minWidth:180,templet:function(d){return escapeHtml(countryNames[d.value] && d.type === 'region' ? countryNames[d.value] + ' (' + d.value + ')' : d.value);}},
 						{field:'comment',title:'备注',minWidth:160,templet:function(d){return escapeHtml(d.comment || '');}},
 						{field:'state',title:'状态',width:90,templet:function(d){return d.state === 'off' ? '<span style="color:#999">停用</span>' : '<span style="color:#16a34a">启用</span>'; }},
-						{fixed:'right',title:'操作',width:130,toolbar:'#domain_policy_bar'}
+						{fixed:'right',title:'操作',width:160,toolbar:'#domain_policy_bar'}
 					]]
 				});
 
 				table.on('tool(filter-table-domain-policy)', function(obj) {
+					if (obj.event === 'copy') copyValue(obj.data.value);
 					if (obj.event === 'edit') openDomainPolicy(obj.data);
 					if (obj.event === 'remove') {
 						layer.confirm('确认删除该域名子规则？', function(index) {
@@ -415,9 +548,12 @@
 				form.on('select(filter-policy-type)', function(data) { togglePolicyValue(data.value); });
 				$('#id-domain-add').on('click', function() {
 					openDomainPolicy();
+					$('#id-policy-type').val(kind);
+					togglePolicyValue(kind);
+					form.render('select', 'filter-form-domain-policy');
 				});
-				$('#id-domain-search').on('click', reloadDomainPolicies);
-				$('#id-domain-reset').on('click', function() { $('#id-domain-keyword').val(''); $('#id-domain-type').val(''); $('#id-domain-state').val(''); form.render('select', 'filter-domain-search'); reloadDomainPolicies(); });
+				$('#id-domain-search').on('click', function() { domainGroup = null; reloadDomainPolicies(); });
+				$('#id-domain-reset').on('click', function() { domainGroup = null; $('#id-domain-keyword').val(''); $('#id-domain-state').val(''); form.render('select', 'filter-domain-search'); reloadDomainPolicies(); });
 
 				form.on('submit(filter-domain-policy-save)', function(data) {
 					var field = data.field;
@@ -432,11 +568,14 @@
 					return false;
 				});
 
-				// 触发单元格工具事件
-				table.on('tool(filter-table-iplist)', function(obj) {
-					var data = obj.data; // 获得当前行数据
-
-					if(obj.event === 'edit') {
+				$('#id-iplist-search').on('input', renderGlobal);
+				$('#id-iplist-reset').on('click', function() { globalGroup = null; $('#id-iplist-search').val(''); renderGlobal(); });
+				$('#id-iplist-edit').on('click', function() {
+					if (kind === 'region') {
+						$('#id-global-geoip-card').toggle();
+						return;
+					}
+					var data = {id:kind === 'whitelist' ? 1 : 2};
 						$.get('/ip/filter/rule/get', {id: data.id}, function(res) {
 							if (res && res.code == 200) {
 								layer.open({
@@ -459,8 +598,7 @@
 								popup.failure(res.msg);
 								return false;
 							}
-						}, "json");
-					}
+						}, "json").fail(function() { popup.failure('名单读取失败，请重试'); });
 				});
 
 				util.on('lay-on', {
@@ -485,7 +623,8 @@
 					var content = collectIpListContent();
 					if (content === null) return false;
 					postWithConflictConfirmation('/ip/filter/rule/update', {id: field.id, content: content}, function() {
-							table.reloadData('id-table-iplist');
+							globalGroup = null;
+							loadGlobal();
 							layer.closeLast('page');
 							popup.success("已保存");
 					});

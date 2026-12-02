@@ -190,14 +190,14 @@
 				"title": "在线节点",
 				"icon": "layui-icon layui-icon-radio",
 				"type": 1,
-				"href": "view/cluster-nodes.html"
+				"href": "view/cluster-nodes.html?v=runtime-columns-2"
 			},
 			{
 				"id": 82,
 				"title": "发布中心",
 				"icon": "layui-icon layui-icon-release",
 				"type": 1,
-				"href": "view/program-release.html"
+				"href": "view/program-release.html?v=runtime-ui-5"
 			},
 			{
 				"id": 87,

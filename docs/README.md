@@ -1,22 +1,24 @@
-# 文档索引
+# 钟馗 WAF 文档
 
-- [PROJECT_BASELINE.md](./PROJECT_BASELINE.md)
-  - 项目基线、架构边界、数据权威、维护与发布标准（后续开发优先遵循）
-- [CLUSTER_MODE.md](./CLUSTER_MODE.md)
-  - 集群模式、Redis key、同步机制、上线说明
-- [DEPLOY_UPGRADE_GUIDE.md](./DEPLOY_UPGRADE_GUIDE.md)
-  - 升级、部署、验证、回滚步骤
-- [RELEASE_CHECKLIST.md](./RELEASE_CHECKLIST.md)
-  - 发布前验收清单
-- [PROJECT_OVERVIEW.md](./PROJECT_OVERVIEW.md)
-  - 项目结构、主链路、治理建议
-- [ATTACK_LOG_RETENTION.md](./ATTACK_LOG_RETENTION.md)
-  - 攻击日志归档与保留策略说明
-- [CRAWLER_PROTECTION.md](./CRAWLER_PROTECTION.md)
-  - 反爬虫、User-Agent 强制规则、Bot 陷阱与 robots.txt 使用说明
-- [INSTALL_PACKAGING.md](./INSTALL_PACKAGING.md)
-  - 项目目录约定、离线依赖、安装包生成与发布检查
-- [IDENTITY_ACCESS_CONTROL_DESIGN.md](./IDENTITY_ACCESS_CONTROL_DESIGN.md)
-  - LDAP、用户、角色、权限、MFA、会话、审计与跨项目复用设计
-- [QUICK_DEPLOY.md](./QUICK_DEPLOY.md)
-  - 面向部署人员的 Master / Node 傻瓜式安装、业务配置保留与启动检查
+## 安装与上线
+
+- [快速部署](QUICK_DEPLOY.md)：首次安装 Master 或 Node，保留现有站点配置。
+- [安装包与发布流程](INSTALL_PACKAGING.md)：打包、离线依赖、CentOS 7 兼容和安装参数。
+- [安装前后系统文件清单](INSTALL_FILESYSTEM.md)：查找实际运行配置、服务和新增文件。
+- [Nginx 接入指南](NGINX_WAF_INTEGRATION.md)：全局接入或仅保护指定端口。
+- [升级与部署手册](DEPLOY_UPGRADE_GUIDE.md)：备份、升级方式、验收及回滚。
+- [发布前验收清单](RELEASE_CHECKLIST.md)：上线前后核对项目。
+
+## 集群与发布
+
+- [集群模式](CLUSTER_MODE.md) · [规则快照与同步](CLUSTER_RULE_RELEASE.md)
+- [WAF 程序发布](PROGRAM_RELEASE_CENTER.md) · [GeoIP 发布](GEOIP_RELEASE_CENTER.md)
+- [OpenResty 发布](OPENRESTY_RELEASE_CENTER.md) · [OpenResty 手工升级与回滚](OPENRESTY_UPGRADE_OPERATIONS.md)
+
+## 功能、权限与维护
+
+- [域名子黑白名单](DOMAIN_IP_POLICY.md) · [反爬虫与爬虫公约](CRAWLER_PROTECTION.md)
+- [日志归档](ATTACK_LOG_RETENTION.md) · [MySQL 位运算报错排查](troubleshooting/mysql-lshift-error.md)
+- [管理台账号、LDAP 与 MFA](ACCESS_CONTROL.md)
+- [本项目账号权限实现](IDENTITY_ACCESS_CONTROL_DESIGN.md) · [跨项目复用需求](ENTERPRISE_ACCESS_IMPLEMENTATION_REQUIREMENTS.md)
+- [项目基线、代码入口及维护标准](PROJECT_BASELINE.md)

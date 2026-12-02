@@ -1,0 +1,9 @@
+[Unit]
+Description=Poll ZhongKui OpenResty release tasks
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=15s
+
+[Install]
+WantedBy=timers.target

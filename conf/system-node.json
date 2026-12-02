@@ -43,7 +43,8 @@
         "period": 10
     },
     "master": {
-        "state": "off"
+        "state": "off",
+        "openresty_release_url": ""
     },
     "centralized": {
         "state": "on"

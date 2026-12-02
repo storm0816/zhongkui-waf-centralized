@@ -20,11 +20,38 @@ REDIS_PASSWORD="Push@789"
 REDIS_DB="0"
 PHP_SUPPORT="on"
 FRESH_INSTALL="off"
+LISTEN_PORT=""
+WAF_REQUEST_HOOKS=on
+OPENRESTY_WORKER_CONFIG=/etc/zhongkui-openresty/node.conf
+OPENRESTY_WORKER_ENABLED=on
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC_DIR="/usr/local/src"
+if [ -f "$SCRIPT_DIR/conf/system-node.json" ] && [ ! -f "$SCRIPT_DIR/conf/system-master.json" ]; then
+    ROLE=node
+fi
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --no-waf)
+            WAF_REQUEST_HOOKS=off
+            shift
+            ;;
+        --openresty-worker-config)
+            OPENRESTY_WORKER_CONFIG="${2:?--openresty-worker-config requires a file}"
+            shift 2
+            ;;
+        --no-openresty-worker)
+            OPENRESTY_WORKER_ENABLED=off
+            shift
+            ;;
+        --listen-port)
+            LISTEN_PORT="${2:?--listen-port requires a port}"
+            shift 2
+            ;;
+        --listen-port=*)
+            LISTEN_PORT="${1#*=}"
+            shift
+            ;;
         --role)
             ROLE="$2"
             shift 2
@@ -106,6 +133,8 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         -h|--help)
+            echo "  --no-waf  Install without WAF request hooks; keep cluster and admin services."
+            echo "Node: --openresty-worker-config FILE (default /etc/zhongkui-openresty/node.conf) or --no-openresty-worker"
             echo "Usage: ./install.sh [--role master|node] [--php on|off] [--fresh] [--init-local-mysql] [--mysql-user USER] [--init-local-redis] [--redis-port PORT] [--redis-password PASSWORD] [--redis-db DB]"
             exit 0
             ;;
@@ -151,15 +180,104 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+if [ "$ROLE" = node ] && [ "$OPENRESTY_WORKER_ENABLED" = on ]; then
+    OPENRESTY_WORKER_CONFIG=$(readlink -m -- "$OPENRESTY_WORKER_CONFIG")
+    if [ -e "$OPENRESTY_WORKER_CONFIG" ] || [ "$OPENRESTY_WORKER_CONFIG" != /etc/zhongkui-openresty/node.conf ]; then
+        bash "$SCRIPT_DIR/scripts/upgrade/enable_openresty_worker.sh" --check-config "$OPENRESTY_WORKER_CONFIG"
+    fi
+fi
+
+OPENRESTY_PATH=/opt/openresty
+OPENRESTY_VERSION=1.31.9.1
+OPENRESTY_ARCHIVE="openresty-$OPENRESTY_VERSION.tar.gz"
+OPENRESTY_SHA256=71d49935bdc186dafc1f4b0a8ba44dba1bf4abc8ca52d4621f2039ec8fdcc95f
+OPENRESTY_RELEASE="/opt/openresty-releases/$OPENRESTY_VERSION"
+OPENRESTY_CURRENT=/opt/openresty-current
+NGINX_PREFIX="$OPENRESTY_PATH/nginx/"
+NGINX_CONF="${NGINX_PREFIX}conf/nginx.conf"
+PRIVATE_OPENSSL=""
+if [ -f /etc/redhat-release ] && grep -Eq 'release 7([.]|[[:space:]]|$)' /etc/redhat-release; then
+    PRIVATE_OPENSSL=/opt/openresty-deps/openssl-3.5.9
+fi
+if systemctl is-active --quiet openresty || [ -e "$OPENRESTY_CURRENT" ] || [ -L "$OPENRESTY_CURRENT" ] || [ -e "$OPENRESTY_RELEASE" ] || [ -L "$OPENRESTY_RELEASE" ]; then
+    echo "Existing OpenResty service or versioned runtime detected. Use the separate upgrade procedure." >&2
+    exit 1
+fi
+
+if [ "$WAF_REQUEST_HOOKS" = off ] && [ "$FRESH_INSTALL" != on ] &&
+    { [ -f "$NGINX_CONF" ] || [ -f "${NGINX_PREFIX}conf/nginx.cnf" ]; }; then
+    echo "--no-waf only applies to a new Nginx configuration. Existing configuration was not changed." >&2
+    exit 1
+fi
+
+if [ -n "$LISTEN_PORT" ]; then
+    if ! [[ "$LISTEN_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$LISTEN_PORT" -gt 65535 ]; then
+        echo "Invalid --listen-port: $LISTEN_PORT" >&2
+        exit 1
+    fi
+    if [ "$FRESH_INSTALL" != on ] && { [ -f "$NGINX_CONF" ] || [ -f "${NGINX_PREFIX}conf/nginx.cnf" ]; }; then
+        echo "--listen-port only applies to a new Nginx configuration." >&2
+        exit 1
+    fi
+fi
+if [ "$FRESH_INSTALL" = on ] || { [ ! -f "$NGINX_CONF" ] && [ ! -f "${NGINX_PREFIX}conf/nginx.cnf" ]; }; then
+    if ss -lnt "sport = :${LISTEN_PORT:-80}" | awk 'NR > 1 && NF {found=1} END {exit !found}'; then
+        echo "Port ${LISTEN_PORT:-80} is already in use. Choose a free --listen-port." >&2
+        exit 1
+    fi
+fi
+
 echo -e "\033[34m[检查基础依赖]\033[0m"
 if command -v apt-get >/dev/null 2>&1; then
     apt-get update
     apt-get install -y build-essential wget unzip tar ca-certificates openssl libssl-dev libpcre3-dev zlib1g-dev pkg-config sudo cron
 elif command -v yum >/dev/null 2>&1; then
-    yum install -y gcc gcc-c++ make wget unzip tar ca-certificates openssl openssl-devel pcre-devel zlib-devel pkgconfig sudo cronie
+    deps=(gcc gcc-c++ make wget unzip tar ca-certificates openssl openssl-devel pcre-devel zlib-devel pkgconfig sudo cronie)
+    rpm -q "${deps[@]}" >/dev/null || yum install -y "${deps[@]}"
 else
     echo -e "\033[31m[未识别包管理器，请先安装 gcc/make/wget/unzip/tar/openssl-devel/pcre-devel/zlib-devel/pkg-config/sudo]\033[0m"
     exit 1
+fi
+
+# Build the bundled EL7 dependency without replacing system Perl or OpenSSL.
+if [ -n "$PRIVATE_OPENSSL" ] && { [ ! -r "$PRIVATE_OPENSSL/include/openssl/ssl.h" ] ||
+    [ ! -r "$PRIVATE_OPENSSL/lib/libssl.so" ] || [ ! -r "$PRIVATE_OPENSSL/lib/libcrypto.so" ]; }; then
+    if [ -e "$PRIVATE_OPENSSL" ] || [ -L "$PRIVATE_OPENSSL" ]; then
+        echo "Incomplete OpenSSL installation at $PRIVATE_OPENSSL; move it aside before retrying." >&2
+        exit 1
+    fi
+    (
+        cd "$SCRIPT_DIR/waf"
+        if [ ! -f el7-sources.sha256 ]; then
+            echo "Missing waf/el7-sources.sha256; use the complete release package." >&2
+            exit 1
+        fi
+        sha256sum -c el7-sources.sha256
+        dep_dir=$(mktemp -d /opt/openresty-el7-build.XXXXXX)
+        trap 'rm -rf -- "$dep_dir"' EXIT
+        perl_bin=/opt/openresty-deps/perl-5.40.2/bin/perl
+        if ! "$perl_bin" -MIPC::Cmd -e 1 2>/dev/null; then
+            if [ -e /opt/openresty-deps/perl-5.40.2 ] || [ -L /opt/openresty-deps/perl-5.40.2 ]; then
+                echo "Incomplete private Perl installation; move /opt/openresty-deps/perl-5.40.2 aside before retrying." >&2
+                exit 1
+            fi
+            tar --no-same-owner -xzf perl5-5.40.2.tar.gz -C "$dep_dir"
+            cd "$dep_dir/perl5-5.40.2"
+            sh Configure -des -Dprefix=/opt/openresty-deps/perl-5.40.2
+            make -j2
+            make install
+        fi
+        "$perl_bin" -MIPC::Cmd -e 1
+        tar --no-same-owner -xzf "$SCRIPT_DIR/waf/openssl-3.5.9.tar.gz" -C "$dep_dir"
+        cd "$dep_dir/openssl-3.5.9"
+        "$perl_bin" ./Configure linux-x86_64 --prefix="$PRIVATE_OPENSSL" \
+            --openssldir="$PRIVATE_OPENSSL/ssl" --libdir=lib shared no-tests
+        make -j2
+        make DESTDIR="$dep_dir/stage" install_sw
+        nm -D --defined-only "$dep_dir/stage$PRIVATE_OPENSSL/lib/libssl.so.3" | grep -w SSL_CTX_set_options
+        mkdir -p /opt/openresty-deps
+        mv -nT "$dep_dir/stage$PRIVATE_OPENSSL" "$PRIVATE_OPENSSL"
+    )
 fi
 
 # 创建 webuser 用户
@@ -170,7 +288,6 @@ else
     echo -e "\033[34m[webuser 用户已存在]\033[0m"
 fi
 
-OPENRESTY_PATH=/opt/openresty
 ZHONGKUI_PATH=$OPENRESTY_PATH/zhongkui-waf
 GEOIP_DATABASE_PATH=/opt/openresty/share/GeoIP
 PRESERVED_NGINX_CONF=""
@@ -200,7 +317,7 @@ mkdir -p "$SRC_DIR"
 if [ -d "$SCRIPT_DIR/waf" ]; then
     echo -e "\033[34m[同步 waf 目录离线安装包到 $SRC_DIR]\033[0m"
     for pkg in \
-        openresty-1.25.3.2.tar.gz \
+        "$OPENRESTY_ARCHIVE" \
         libmaxminddb-1.7.1.tar.gz \
         libinjection-master.zip \
         luaossl-rel-20220711.tar.gz \
@@ -216,18 +333,17 @@ if [ -d "$SCRIPT_DIR/waf" ]; then
 fi
 
 cd "$SRC_DIR"
-if [ ! -f "openresty-1.25.3.2.tar.gz" ]; then
-    echo -e "\033[34m[未发现 openresty-1.25.3.2.tar.gz 文件，开始下载]\033[0m"
-    wget https://openresty.org/download/openresty-1.25.3.2.tar.gz
-else
-    echo -e "\033[34m[发现 openresty-1.25.3.2.tar.gz 文件，跳过下载]\033[0m"
+if [ ! -f "$OPENRESTY_ARCHIVE" ]; then
+    wget "https://openresty.org/download/$OPENRESTY_ARCHIVE"
 fi
-rm -rf openresty-1.25.3.2
-tar zxf openresty-1.25.3.2.tar.gz
-cd openresty-1.25.3.2
+printf '%s  %s\n' "$OPENRESTY_SHA256" "$OPENRESTY_ARCHIVE" | sha256sum -c -
+build_dir=$(mktemp -d "$SRC_DIR/openresty-build.XXXXXX")
+trap 'rm -rf -- "$build_dir"' EXIT
+tar -xzf "$OPENRESTY_ARCHIVE" -C "$build_dir"
+cd "$build_dir/openresty-$OPENRESTY_VERSION"
 
 OPENRESTY_CONFIGURE_ARGS=(
-    "--prefix=$OPENRESTY_PATH"
+    "--prefix=$OPENRESTY_RELEASE"
     "--user=webuser"
     "--group=users"
     "--with-http_ssl_module"
@@ -240,6 +356,8 @@ OPENRESTY_CONFIGURE_ARGS=(
     "--with-stream"
     "--with-stream_ssl_module"
     "--with-stream_realip_module"
+    "--with-stream_ssl_preread_module"
+    "--without-pcre2"
     "--without-mail_pop3_module"
     "--without-mail_imap_module"
     "--without-mail_smtp_module"
@@ -249,11 +367,34 @@ if [ "$PHP_SUPPORT" = "off" ]; then
     OPENRESTY_CONFIGURE_ARGS+=("--without-http_fastcgi_module")
 fi
 
-./configure "${OPENRESTY_CONFIGURE_ARGS[@]}"
+if [ -n "$PRIVATE_OPENSSL" ]; then
+    OPENRESTY_CONFIGURE_ARGS+=("--with-cc-opt=-I$PRIVATE_OPENSSL/include"
+        "--with-ld-opt=-L$PRIVATE_OPENSSL/lib -Wl,-rpath,$PRIVATE_OPENSSL/lib"
+        "--with-luajit-xcflags=-I$PRIVATE_OPENSSL/include"
+        "--with-luajit-ldflags=-L$PRIVATE_OPENSSL/lib -Wl,-rpath,$PRIVATE_OPENSSL/lib")
+fi
 
-
-make && make install
-if [ "$PHP_SUPPORT" = "on" ] && $OPENRESTY_PATH/nginx/sbin/nginx -V 2>&1 | grep -q -- '--without-http_fastcgi_module'; then
+(
+    if [ -n "$PRIVATE_OPENSSL" ]; then
+        # Don't inherit flags from a shell configured for the system OpenSSL.
+        unset CPPFLAGS CFLAGS CXXFLAGS LDFLAGS LIBS XCFLAGS C_INCLUDE_PATH CPATH \
+            LIBRARY_PATH LD_LIBRARY_PATH PKG_CONFIG_PATH PKG_CONFIG_LIBDIR \
+            MAKEFLAGS MFLAGS MAKEOVERRIDES LUAJIT_LIB LUAJIT_INC
+        export PKG_CONFIG_LIBDIR="$PRIVATE_OPENSSL/lib/pkgconfig"
+    fi
+    ./configure "${OPENRESTY_CONFIGURE_ARGS[@]}"
+    if [ -n "$PRIVATE_OPENSSL" ]; then
+        jit_lib="build/luajit-root$OPENRESTY_RELEASE/luajit/lib/libluajit-5.1.so"
+        jit_dynamic=$(readelf -d "$jit_lib")
+        if grep -Eq 'NEEDED.*lib(ssl|crypto)\.so\.(1|10)(\.|\])' <<< "$jit_dynamic"; then
+            echo "LuaJIT is linked to an old OpenSSL; refusing to build a mixed runtime." >&2
+            exit 1
+        fi
+    fi
+    make
+    make install
+)
+if [ "$PHP_SUPPORT" = "on" ] && "$OPENRESTY_RELEASE/nginx/sbin/nginx" -V 2>&1 | grep -q -- '--without-http_fastcgi_module'; then
     echo -e "\033[31m[openresty 编译缺少 http_fastcgi_module，生产 PHP-FPM 场景无法使用 fastcgi_pass]\033[0m"
     exit 1
 fi
@@ -264,6 +405,10 @@ else
 fi
 echo -e "\033[34m[openresty安装成功]\033[0m"
 
+install -d -m 755 "$NGINX_PREFIX"{conf,html,sbin}
+# Keep deployed configuration and document roots; seed only missing defaults.
+cp -an "$OPENRESTY_RELEASE/nginx/conf/." "${NGINX_PREFIX}conf/"
+cp -an "$OPENRESTY_RELEASE/nginx/html/." "${NGINX_PREFIX}html/"
 
 cd "$SRC_DIR"
 if [ -d "$SCRIPT_DIR/conf" ] && [ -f "$SCRIPT_DIR/init.lua" ]; then
@@ -344,7 +489,7 @@ if [ -f "./src/Makefile" ] && [ -f "./src/fingerprints.txt" ] && [ -f "./src/sql
 fi
 
 make all
-mv ./src/libinjection.so $OPENRESTY_PATH/lualib/libinjection.so
+install -m 0644 ./src/libinjection.so "$OPENRESTY_RELEASE/lualib/libinjection.so"
 echo -e "\033[34m[libinjection安装成功]\033[0m"
 
 
@@ -360,7 +505,10 @@ tar -zxf luaossl-rel-20220711.tar.gz
 cd ./luaossl-rel-20220711
 
 # 使用 pkg-config 获取 OpenSSL 编译参数
-if command -v pkg-config >/dev/null 2>&1; then
+if [ -n "$PRIVATE_OPENSSL" ]; then
+    OPENSSL_CFLAGS="-I$PRIVATE_OPENSSL/include"
+    OPENSSL_LDFLAGS="-L$PRIVATE_OPENSSL/lib -Wl,-rpath,$PRIVATE_OPENSSL/lib -lssl -lcrypto"
+elif command -v pkg-config >/dev/null 2>&1; then
     OPENSSL_CFLAGS=$(pkg-config --cflags openssl 2>/dev/null || pkg-config --cflags libssl 2>/dev/null || echo "-I/usr/include/openssl")
     OPENSSL_LDFLAGS=$(pkg-config --libs openssl 2>/dev/null || pkg-config --libs libssl 2>/dev/null || echo "-lssl -lcrypto")
 else
@@ -370,15 +518,15 @@ fi
 
 # 编译 luaossl，指定 OpenSSL 和 LuaJIT 路径
 make all5.1 \
-    includedir=$OPENRESTY_PATH/luajit/include/luajit-2.1 \
+    includedir="$OPENRESTY_RELEASE/luajit/include/luajit-2.1" \
     CC="gcc" \
     CFLAGS="$OPENSSL_CFLAGS" \
     LDFLAGS="$OPENSSL_LDFLAGS" && \
 make install5.1 \
-    lua51cpath=$OPENRESTY_PATH/lualib \
-    lua51path=$OPENRESTY_PATH/lualib
+    lua51cpath="$OPENRESTY_RELEASE/lualib" \
+    lua51path="$OPENRESTY_RELEASE/lualib"
 
-if [ ! -f "$OPENRESTY_PATH/lualib/_openssl.so" ] || [ ! -f "$OPENRESTY_PATH/lualib/openssl.lua" ]; then
+if [ ! -f "$OPENRESTY_RELEASE/lualib/_openssl.so" ] || [ ! -f "$OPENRESTY_RELEASE/lualib/openssl.lua" ]; then
     echo -e "\033[31m[luaossl安装失败，未找到 _openssl.so 或 openssl.lua]\033[0m"
     exit 1
 fi
@@ -395,8 +543,8 @@ fi
 rm -rf luafilesystem-master
 unzip -q luafilesystem-master.zip
 cd ./luafilesystem-master
-make INCS=-I$OPENRESTY_PATH/luajit/include/luajit-2.1
-mv ./src/lfs.so $OPENRESTY_PATH/lualib/lfs.so
+make INCS="-I$OPENRESTY_RELEASE/luajit/include/luajit-2.1"
+install -m 0644 ./src/lfs.so "$OPENRESTY_RELEASE/lualib/lfs.so"
 echo -e "\033[34m[luafilesystem安装成功]\033[0m"
 
 
@@ -447,6 +595,7 @@ echo -e "\033[34m[设置文件夹权限]\033[0m"
 # 设置 zhongkui-waf 目录权限，确保 webuser 用户有读写权限
 chown -R webuser:users $OPENRESTY_PATH/zhongkui-waf
 chmod -R 755 $OPENRESTY_PATH/zhongkui-waf
+chmod 600 "$ZHONGKUI_PATH/conf/system.json" "$SYSTEM_TEMPLATE"
 mkdir -p /opt/openresty/zhongkui-program-releases
 chown -R webuser:users /opt/openresty/zhongkui-program-releases
 mkdir -p /opt/openresty/zhongkui-geoip-releases
@@ -482,6 +631,11 @@ ADMIN_INCLUDE=""
 if [ "$ROLE" = "master" ]; then
     ADMIN_INCLUDE="    include $ZHONGKUI_PATH/admin/conf/admin.conf;"
 fi
+WAF_INCLUDE="$ZHONGKUI_PATH/admin/conf/waf.conf"
+if [ "$WAF_REQUEST_HOOKS" = off ]; then
+    WAF_INCLUDE="$ZHONGKUI_PATH/openresty-waf/waf-init.conf"
+    echo "[WAF request hooks disabled; cluster and admin initialization retained]"
+fi
 
 NGINX_TEMPLATE="$ZHONGKUI_PATH/waf/nginx.conf.default"
 if [ ! -f "$NGINX_TEMPLATE" ]; then
@@ -490,7 +644,9 @@ if [ ! -f "$NGINX_TEMPLATE" ]; then
 fi
 
 sed \
+    -e "s/^\([[:space:]]*listen[[:space:]]\+\)80;/\1${LISTEN_PORT:-80};/" \
     -e "s#__ZHONGKUI_PATH__#$ZHONGKUI_PATH#g" \
+    -e "s#__WAF_INCLUDE__#$WAF_INCLUDE#g" \
     -e "s#__ADMIN_INCLUDE__#$ADMIN_INCLUDE#g" \
     "$NGINX_TEMPLATE" > "$OPENRESTY_PATH/nginx/conf/nginx.conf"
 
@@ -633,6 +789,22 @@ echo -e "\033[34m[sudo 权限配置完成]\033[0m"
 
 # =================systemd服务配置start=================
 
+"$OPENRESTY_RELEASE/nginx/sbin/nginx" -t -p "$NGINX_PREFIX" -c "$NGINX_CONF"
+ln -sT "$OPENRESTY_RELEASE" "$OPENRESTY_CURRENT"
+
+# Preserve the command paths used by existing WAF scripts and sudoers.
+legacy_nginx="${NGINX_PREFIX}sbin/nginx"
+if [ -f "$legacy_nginx" ]; then
+    cp -a "$legacy_nginx" "$legacy_nginx.pre-versioned.$(date +%Y%m%d%H%M%S)"
+fi
+wrapper=$(mktemp "${NGINX_PREFIX}sbin/nginx-wrapper.XXXXXX")
+cat > "$wrapper" <<'EOF'
+#!/bin/sh
+exec /opt/openresty-current/nginx/sbin/nginx -p /opt/openresty/nginx/ -c /opt/openresty/nginx/conf/nginx.conf "$@"
+EOF
+chmod 755 "$wrapper"
+mv -fT "$wrapper" "$legacy_nginx"
+
 cat > /usr/lib/systemd/system/openresty.service <<EOF
 [Unit]
 Description=OpenResty
@@ -641,9 +813,9 @@ After=network.target
 [Service]
 Type=forking
 PIDFile=/opt/openresty/nginx/logs/nginx.pid
-ExecStart=/opt/openresty/nginx/sbin/nginx
-ExecReload=/opt/openresty/nginx/sbin/nginx -s reload
-ExecStop=/opt/openresty/nginx/sbin/nginx -s stop
+ExecStart=$OPENRESTY_CURRENT/nginx/sbin/nginx -p $NGINX_PREFIX -c $NGINX_CONF
+ExecReload=$OPENRESTY_CURRENT/nginx/sbin/nginx -p $NGINX_PREFIX -c $NGINX_CONF -s reload
+ExecStop=$OPENRESTY_CURRENT/nginx/sbin/nginx -p $NGINX_PREFIX -c $NGINX_CONF -s quit
 User=root
 Group=root
 Restart=on-failure
@@ -672,17 +844,21 @@ for required_file in \
     "$OPENRESTY_PATH/nginx/sbin/nginx" \
     "$OPENRESTY_PATH/nginx/conf/nginx.conf" \
     "$ZHONGKUI_PATH/conf/system.json" \
-    "$OPENRESTY_PATH/lualib/libinjection.so" \
-    "$OPENRESTY_PATH/lualib/lfs.so" \
-    "$OPENRESTY_PATH/lualib/_openssl.so" \
-    "$OPENRESTY_PATH/lualib/openssl.lua" \
+    "$OPENRESTY_RELEASE/lualib/libinjection.so" \
+    "$OPENRESTY_RELEASE/lualib/lfs.so" \
+    "$OPENRESTY_RELEASE/lualib/_openssl.so" \
+    "$OPENRESTY_RELEASE/lualib/openssl.lua" \
     "$GEOIP_DATABASE_PATH/GeoLite2-City.mmdb"
 do
     [ -f "$required_file" ] || fail_check "缺少文件: $required_file"
 done
 
 systemctl is-active --quiet openresty || fail_check "openresty 服务未运行"
-$OPENRESTY_PATH/nginx/sbin/nginx -t >/dev/null 2>&1 || fail_check "nginx 配置检测失败"
+nginx_pid=$(systemctl show -p MainPID openresty) || fail_check "无法读取 OpenResty MainPID"
+nginx_pid=${nginx_pid#MainPID=}
+[[ "$nginx_pid" =~ ^[1-9][0-9]*$ ]] || fail_check "OpenResty MainPID 无效"
+[ "$(readlink -f "/proc/$nginx_pid/exe")" = "$OPENRESTY_RELEASE/nginx/sbin/nginx" ] || fail_check "unexpected OpenResty executable"
+sudo -u webuser sudo -n -- "$legacy_nginx" -t >/dev/null 2>&1 || fail_check "nginx 配置检测失败"
 
 grep -q "include $ZHONGKUI_PATH/admin/conf/sites.conf;" "$OPENRESTY_PATH/nginx/conf/nginx.conf" || fail_check "nginx.conf 未包含 sites.conf"
 if [ "$ROLE" = "master" ]; then
@@ -703,6 +879,14 @@ if [ "$ROLE" = "master" ] && [ "$INIT_LOCAL_MYSQL" = "on" ]; then
 fi
 
 echo -e "\033[34m[安装后校验通过]\033[0m"
+if [ "$ROLE" = node ] && [ "$OPENRESTY_WORKER_ENABLED" = on ]; then
+    if [ -f "$OPENRESTY_WORKER_CONFIG" ]; then
+        bash "$SCRIPT_DIR/scripts/upgrade/enable_openresty_worker.sh" "$OPENRESTY_WORKER_CONFIG"
+    else
+        bash "$SCRIPT_DIR/scripts/upgrade/enable_openresty_worker.sh" \
+            --from-system "$SCRIPT_DIR/conf/system-node.json" "${LISTEN_PORT:-80}"
+    fi
+fi
 echo -e "\033[34m[部署完成，角色: $ROLE]\033[0m"
 
 # =================安装后校验end=================

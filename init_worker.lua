@@ -507,6 +507,9 @@ if is_global_option_on("waf") then
                 -- 节点心跳每 30s 上报一次，这里也按 30s 落库，避免 120s 边界抖动导致页面误判离线。
                 start_master_timer("cluster_nodes_to_mysql", 30, 5, 25, sql.write_cluster_nodes_to_mysql)
                 start_master_timer("program_release_reconcile", 30, 12, 25, program_release_store.reconcile_deployments)
+                local runtime_release = require "openresty_release_store"
+                utils.start_timer(0, runtime_release.ensure_tables)
+                start_master_timer("openresty_release_reconcile", 15, 8, 14, runtime_release.reconcile)
                 start_master_timer("geoip_release_reconcile", 30, 16, 25, geoip_release_store.reconcile_deployments)
                 start_master_timer("cc_domain_policy_publish", 60, 8, 50, sql.publish_cc_domain_policy)
                 -- 清理长期离线节点，避免节点表持续膨胀。
@@ -574,6 +577,7 @@ if is_global_option_on("waf") then
                 -- A root-owned local service performs the actual file switch;
                 -- the WAF worker only receives and validates the Redis task.
                 utils.start_timer_every_after(3, 15, program_update.poll)
+                utils.start_timer_every_after(9, 15, require("openresty_release_node").poll)
                 utils.start_timer_every_after(6, 15, geoip_update.poll)
             end
         end

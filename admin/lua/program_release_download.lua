@@ -13,6 +13,21 @@ end
 
 if not config.is_master_node() then return deny(403, "master only") end
 local args = ngx.req.get_uri_args()
+if ngx.var.uri == "/node-release/openresty" then
+    if ngx.req.get_method() ~= "GET" then return deny(405, "method not allowed") end
+    local release = require("openresty_release_catalog").get(args.version)
+    if not release or args.checksum ~= release.checksum then return deny(404, "release not found") end
+    local source = io.open(release.path, "rb")
+    if not source then return deny(404, "release not found") end
+    ngx.header.content_type = "application/octet-stream"
+    ngx.header.content_length = release.size
+    while true do
+        local chunk = source:read(65536)
+        if not chunk or not ngx.print(chunk) then break end
+    end
+    source:close()
+    return
+end
 local version = tostring(args.version or "")
 local token = tostring(args.token or "")
 if not version:match("^%d+%.%d+%.%d+[%w%.%-]*$") or not token:match("^[%w%-]+$") then

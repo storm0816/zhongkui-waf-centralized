@@ -222,6 +222,7 @@
       var masterMmdbChecksum = 'unknown';
       var masterMmdbStatus = 'unknown';
       var masterAppVersion = 'unknown';
+      var masterOpenrestyVersion = 'unknown';
 
       function timeAgo(ts) {
         if (!ts) return '-';
@@ -384,6 +385,10 @@
         return '<div class="state-stack"><div class="main">同步正常</div><div class="sub">规则 / 白名单 / 黑名单 / MMDB</div></div>';
       }
 
+      function runtimeVersion(row) {
+        var value = String((row.node_role === 'master' ? masterOpenrestyVersion : row.openresty_version) || '');
+        return /^\d+\.\d+\.\d+\.\d+$/.test(value) ? value : '未上报';
+      }
       function detailHtml(row) {
         return '' +
           '<div class="detail-grid">' +
@@ -392,8 +397,9 @@
               '<div class="detail-item"><span>节点 IP</span><strong>' + (row.ip || '-') + '</strong></div>' +
               '<div class="detail-item"><span>主机名</span><strong>' + (row.hostname || '-') + '</strong></div>' +
             '<div class="detail-item"><span>角色</span><strong>' + (row.node_role || '-') + '</strong></div>' +
-              '<div class="detail-item"><span>程序版本</span><strong>' + (row.app_version || 'unknown') + '</strong></div>' +
-              '<div class="detail-item"><span>主控程序版本</span><strong>' + masterAppVersion + '</strong></div>' +
+              '<div class="detail-item"><span>WAF 版本</span><strong>' + (row.app_version || 'unknown') + '</strong></div>' +
+              '<div class="detail-item"><span>当前 OpenResty</span><strong>' + runtimeVersion(row) + '</strong></div>' +
+              '<div class="detail-item"><span>主控 WAF 版本</span><strong>' + masterAppVersion + '</strong></div>' +
               '<div class="detail-item"><span>最后上报</span><strong>' + (row.last_seen || '-') + '</strong></div>' +
             '</div>' +
             '<div class="detail-card">' +
@@ -437,6 +443,7 @@
           masterMmdbChecksum = res.master_mmdb_checksum || 'unknown';
           masterMmdbStatus = res.master_mmdb_status || 'unknown';
           masterAppVersion = res.master_app_version || 'unknown';
+          masterOpenrestyVersion = res.master_openresty_version || 'unknown';
           var rows = res.data || [];
           for (var i = 0; i < rows.length; i++) {
             var row = rows[i];
@@ -485,7 +492,7 @@
           },
           {
             field: 'app_version',
-            title: '程序版本',
+            title: 'WAF 版本',
             width: 110,
             templet: function (d) {
               var v = d.app_version || 'unknown';
@@ -496,6 +503,19 @@
                 return '<span class="node-pill ok">' + v + '</span>';
               }
               return '<span class="node-pill warn">' + v + '</span>';
+            }
+          },
+          {
+            title: 'OpenResty 版本',
+            width: 148,
+            templet: function (row) {
+              var version = runtimeVersion(row);
+              var color = 'warn';
+              if (version !== '未上报') {
+                if (row.node_role === 'master') color = 'master';
+                else if (version === masterOpenrestyVersion) color = 'ok';
+              }
+              return '<span class="node-pill ' + color + '">' + version + '</span>';
             }
           },
           {

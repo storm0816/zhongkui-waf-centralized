@@ -483,6 +483,8 @@ function _M.do_request()
         local domain_filter = normalize_domain(args.domain)
         local type_filter = tostring(args.type or "")
         local state_filter = tostring(args.state or "")
+        local group_filter = args.group_active == "1" and type(args.group) == "string" and args.group or nil
+        local groups = {}
         local page = math.max(tonumber(args.page) or 1, 1)
         local limit = math.min(math.max(tonumber(args.limit) or 20, 1), 200)
         local _, site_domains = configured_domains(site_id)
@@ -493,7 +495,9 @@ function _M.do_request()
                 and (domain_filter == "" or domain:find(domain_filter, 1, true))
                 and (type_filter == "" or tostring(rule.type) == type_filter)
                 and (state_filter == "" or tostring(rule.state or "on") == state_filter) then
-                rows[#rows + 1] = rule
+                local group = trim(tostring(rule.type == "region" and rule.value or rule.comment or ""))
+                if args.groups == "1" then groups[group] = (groups[group] or 0) + 1 end
+                if group_filter == nil or group_filter == group then rows[#rows + 1] = rule end
             end
         end
         table.sort(rows, function(a, b)
@@ -503,6 +507,7 @@ function _M.do_request()
         local total, data, first = #rows, {}, (page - 1) * limit + 1
         for index = first, math.min(first + limit - 1, total) do data[#data + 1] = rows[index] end
         response = { code=0, msg="", count=total, data=data, domains=configured_domains(site_id) }
+        if args.groups == "1" then response.groups = groups end
     elseif uri == "/ip/filter/domain/save" then
         ngx.req.read_body()
         local args = ngx.req.get_post_args() or {}

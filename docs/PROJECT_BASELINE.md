@@ -17,6 +17,8 @@ Zhongkui-WAF 已完成从单机规则型 WAF 到可运营的 master/node 集群 
 
 ## 2. 运行模式
 
+代码入口：`init.lua` 加载配置，`init_worker.lua` 启动节点同步和后台任务，`waf.lua` 执行请求防护，`log_and_traffic.lua` 处理日志和流量。管理路由在 `admin/conf/admin.conf`，接口在 `admin/lua/`，页面在 `admin/view/`；配置加载与规则快照见 `config.lua`。
+
 | 模式 | 适用场景 | 规则来源 | 数据汇总 |
 | --- | --- | --- | --- |
 | 单机 | 小规模、独立部署 | 本地 `conf/` 文件 | 本机 Redis/MySQL 可选 |
